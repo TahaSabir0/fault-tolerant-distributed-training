@@ -10,7 +10,7 @@
 
 **Can six hospitals that never share an image train one model together, and keep training when some of them crash, stall, or send corrupted updates?**
 
-This repository is a small federated training system built for a distributed systems course. Six [MedMNIST](https://medmnist.com) imaging modalities act as six hospital sites. Each site trains a shared CNN on its own images and sends only weight updates to a coordinator. The coordinator screens the updates, combines them, checkpoints, and moves on without any site that has gone quiet. The same code runs as a single-process simulator with seeded failure schedules and as a real deployment: a private Google Cloud VM, with laptops or cloud VMs as workers over mutual TLS.
+This repository is a small federated training system. Six [MedMNIST](https://medmnist.com) imaging modalities act as six hospital sites. Each site trains a shared CNN on its own images and sends only weight updates to a coordinator. The coordinator screens the updates, combines them, checkpoints, and moves on without any site that has gone quiet. The same code runs as a single-process simulator with seeded failure schedules and as a real deployment: a private Google Cloud VM, with laptops or cloud VMs as workers over mutual TLS.
 
 <p align="center">
 <picture>

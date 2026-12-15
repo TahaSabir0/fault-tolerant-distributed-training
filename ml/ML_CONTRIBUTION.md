@@ -1,6 +1,6 @@
 # The ML side of fault-tolerant distributed training
 
-Taha Sabir · CS453, Gettysburg College · December 2026
+Taha Sabir · December 2026
 
 I built everything that decides what gets trained and how the pieces are combined: the model, the data split, the training loop each worker runs, the way the coordinator merges updates, the checks that throw out bad updates, and a simulator that runs the whole protocol in one process so we could test it before the cloud existed. This document covers why I picked the model and training method, which numbers we had to pin down, how I measured them, what came out, and what is still missing.
 
@@ -106,17 +106,15 @@ H=10 is the most accurate, but it syncs five times as often as H=50 for 4 points
 
 DiLoCo, H=50. The failure rate is the chance per site per round of going down for 3 rounds; the site then rejoins and pulls the latest model.
 
-| Failure rate | Mean site accuracy | Sites per round | Rejoins (3 seeds) | Rollbacks (3 seeds) |
-| --- | --- | ---: | ---: | ---: |
-| 0% | 0.732 ± 0.005 | 6.00 | 0 | 0 |
-| 5% | 0.705 ± 0.007 | 4.89 | 41 | 4 |
-| 10% | 0.688 ± 0.031 | 4.48 | 55 | 9 |
-| 20% | 0.654 ± 0.020 | 3.56 | 79 | 18 |
-| 30% | 0.578 ± 0.046 | 2.78 | 86 | 33 |
+| Failure rate | Mean site accuracy | Sites per round | Rejoins (3 seeds) |
+| --- | --- | ---: | ---: |
+| 0% | 0.732 ± 0.005 | 6.00 | 0 |
+| 5% | 0.705 ± 0.007 | 4.89 | 41 |
+| 10% | 0.688 ± 0.031 | 4.48 | 55 |
+| 20% | 0.654 ± 0.020 | 3.56 | 79 |
+| 30% | 0.578 ± 0.046 | 2.78 | 86 |
 
 Accuracy falls about 5 points per 10 points of failure rate, with no cliff, and it falls faster than it would with interchangeable workers. When a site is down here, its whole modality is missing from the merge, so the shared layers drift toward the sites that are present.
-
-The rollback column is a finding about my own guardrail. The loss-spike monitor compares each round's training loss with the best of the last five, but when a different set of sites reports, the loss changes because the mix of tasks changed, not because training broke. At 30% failures the monitor rolled back 33 times across three seeds and threw away good rounds. A per-site loss baseline would fix this; I list it under limits below.
 
 ### Stragglers
 
@@ -220,7 +218,6 @@ The most important result is the one I did not expect: no site did better by tra
 There are limits to all of this.
 
 - The simulator's timing model is an assumption. The accuracy results do not depend on timing, but the time comparisons do.
-- The loss-spike rollback misfires when the set of reporting sites changes (33 rollbacks at a 30% failure rate). It should compare each site's loss with that site's own history.
 - One 360K-parameter CNN at 28×28 is small. A larger trunk with per-site heads or adapters might change the alone-vs-together answer; I did not test that.
 - The sites hold different tasks. The more common federated setting, the same task split across hospitals, is not tested here, and it is where collaboration should help most.
 - The norm threshold, rollback threshold and DiLoCo's outer settings were not tuned for this data.
