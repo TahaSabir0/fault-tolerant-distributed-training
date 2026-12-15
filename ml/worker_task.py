@@ -8,7 +8,7 @@ The worker process (worker/worker.py) handles HTTP, storage, and heartbeats, and
 `trainer` keeps the inner optimizer state between rounds. If the worker
 process restarts, a new WorkerTrainer starts fresh, which is the rejoin path.
 
-The task names the dataset ("medmnist6" or "cifar10"), so every worker trains the same one.
+The task names the dataset ("medmnist6", or "cifar10" for system tests), so every worker trains the same one.
 
 Also: python worker_task.py init --dataset medmnist6 --out v0.safetensors   (creates model version 0)
 """
@@ -27,14 +27,14 @@ from train import local_train, pick_device
 from update_format import format_classes
 
 TASK_DEFAULTS = {
-    "dataset": "cifar10",
+    "dataset": "medmnist6",
     "local_steps": 50,
     "batch_size": 64,
     "inner_optimizer": "adamw",
     "inner_lr": 1e-3,
     "weight_decay": 0.0,
     "num_shards": 2,
-    "shard_mode": "iid",
+    "shard_mode": "site",
     "dirichlet_alpha": 0.5,
     "data_seed": 0,
 }
@@ -109,7 +109,7 @@ class WorkerTrainer:
         return st_save(delta, metadata={k: str(v) for k, v in info.items()}), info
 
 
-def initial_model_bytes(seed=0, dataset="cifar10"):
+def initial_model_bytes(seed=0, dataset="medmnist6"):
     state = {k: v.contiguous() for k, v in build_model(seed, NUM_CLASSES[dataset]).state_dict().items()}
     return st_save(state, metadata={"model_version": "0", "seed": str(seed)})
 
@@ -120,7 +120,7 @@ def main():
     init = sub.add_parser("init", help="write model version 0")
     init.add_argument("--out", default="v0.safetensors")
     init.add_argument("--seed", type=int, default=0)
-    init.add_argument("--dataset", choices=DATASETS, default="cifar10")
+    init.add_argument("--dataset", choices=DATASETS, default="medmnist6")
     args = parser.parse_args()
     with open(args.out, "wb") as handle:
         handle.write(initial_model_bytes(args.seed, args.dataset))

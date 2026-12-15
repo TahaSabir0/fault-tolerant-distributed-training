@@ -1,8 +1,8 @@
 """README figures: the six-site sample grid and the fault-tolerance results, light and dark.
 
-    python docs/make_figures.py ml/data/medmnist docs/figures
+    python docs/make_figures.py ml/data/medmnist docs/figures [ml/results/medmnist6]
 
-The results panel uses the CIFAR-10 sweep numbers reported in ml/README.md.
+The results panels read the MedMNIST sweep in ml/results/medmnist6 (optional third argument).
 """
 import sys
 import numpy as np
@@ -59,12 +59,51 @@ for mode, t in THEMES.items():
     fig.savefig(f"{OUT}/sites_{mode}.png", dpi=200, facecolor=t["bg"], bbox_inches="tight", pad_inches=0.15)
     plt.close(fig)
 
-# ---------- results (CIFAR-10 benchmark numbers from ml/README.md) ----------
+# ---------- results (MedMNIST six-site sweep, read from the result files) ----------
+import json, statistics
+from collections import defaultdict
+from pathlib import Path
+
+RES = Path(sys.argv[3] if len(sys.argv) > 3 else "ml/results/medmnist6")
+SITE_KEYS = ["pathology", "dermatoscopy", "blood-cells", "retinal-oct", "chest-xray", "abdominal-ct"]
+
+def site_mean(run):
+    """Unweighted mean over the six sites, so the two big sites do not dominate."""
+    return statistics.mean(run["final_site_acc"][k] for k in SITE_KEYS)
+
+def runs(folder):
+    return [json.loads(p.read_text()) for p in sorted((RES / folder).glob("*.json"))]
+
+def ms(values):
+    return statistics.mean(values), (statistics.stdev(values) if len(values) > 1 else 0.0)
+
 H = [1, 10, 50, 200, 500]
-fedavg = ([0.735, 0.748, 0.742, 0.739, 0.734], [0.005, 0.012, 0.005, 0.002, 0.002])
-diloco = ([0.317, 0.767, 0.760, 0.734, 0.718], [0.188, 0.005, 0.003, 0.005, 0.003])
+by_h = defaultdict(list)
+for r in runs("sync"):
+    by_h[(r["config"]["outer"], r["config"]["local_steps"])].append(site_mean(r))
+fedavg = tuple(zip(*[ms(by_h[("avg", h)]) for h in H]))
+diloco = tuple(zip(*[ms(by_h[("nesterov", h)]) for h in H]))
 fail = [0, 5, 10, 20, 30]
-fail_acc = ([0.759, 0.752, 0.736, 0.709, 0.697], [0.005, 0.005, 0.018, 0.013, 0.004])
+by_fail = defaultdict(list)
+for r in runs("failures"):
+    by_fail[round(r["config"]["fail_rate"] * 100)].append(r)
+fail_acc = tuple(zip(*[ms([site_mean(r) for r in by_fail[f]]) for f in fail]))
+guard = {on: ms([site_mean(r) for r in runs("guardrails") if r["config"]["screen_updates"] == on])[0]
+         for on in (True, False)}
+alone = defaultdict(list)
+for r in runs("isolated"):
+    alone[r["config"]["site"]].append(r["final_test_acc"])
+fed = defaultdict(list)                       # best federated setting: DiLoCo, H=10
+for r in runs("sync"):
+    if r["config"]["outer"] == "nesterov" and r["config"]["local_steps"] == 10:
+        for k in SITE_KEYS:
+            fed[k].append(r["final_site_acc"][k])
+SHORT = ["Path.", "Derm.", "Blood", "OCT", "CXR", "CT"]
+
+all_vals = [v for v in fedavg[0] + diloco[0][1:] + fail_acc[0]]
+lo = np.floor((min(all_vals) - 0.03) * 20) / 20
+hi = np.ceil((max(all_vals) + 0.02) * 20) / 20
+ticks = np.round(np.arange(lo, hi + 1e-9, 0.05), 2)
 
 def style(ax, t, title, sub):
     ax.set_facecolor(t["bg"])
@@ -80,47 +119,67 @@ def style(ax, t, title, sub):
 
 pct = matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:.0%}")
 for mode, t in THEMES.items():
-    fig, axes = plt.subplots(1, 3, figsize=(12, 3.9), facecolor=t["bg"],
-                             gridspec_kw=dict(width_ratios=[1.25, 1.1, 0.8], wspace=0.32))
+    fig, axes = plt.subplots(1, 4, figsize=(16, 3.9), facecolor=t["bg"],
+                             gridspec_kw=dict(width_ratios=[1.25, 1.0, 0.7, 1.25], wspace=0.34))
     # (a) sync interval
     ax = axes[0]
-    style(ax, t, "Sync rarely, lose nothing", "Test accuracy vs. local steps between syncs (H)")
-    for (m, s), color, label, dy, start in [(fedavg, t["s1"], "FedAvg", 0.002, 0), (diloco, t["s2"], "DiLoCo", -0.002, 1)]:
+    style(ax, t, "Syncing rarely", "Mean site accuracy vs. local steps between syncs (H)")
+    d_start = 0 if diloco[0][0] >= lo else 1
+    for (m, s), color, label, start in [(fedavg, t["s1"], "FedAvg", 0), (diloco, t["s2"], "DiLoCo", d_start)]:
         ax.errorbar(H[start:], m[start:], yerr=s[start:], color=color, linewidth=2, marker="o", markersize=6,
                     capsize=0, elinewidth=1.2, markeredgecolor=t["bg"], markeredgewidth=1.5)
-        ax.text(H[-1] * 1.3, m[-1] + dy, label, color=t["text"], fontsize=9.5, va="center")
+        ax.text(H[-1] * 1.3, m[-1], label, color=t["text"], fontsize=9.5, va="center")
     ax.set_xscale("log")
     ax.set_xticks(H, [str(h) for h in H])
     ax.minorticks_off()
-    ax.set_ylim(0.60, 0.80)
-    ax.set_yticks([0.60, 0.65, 0.70, 0.75, 0.80])
+    ax.set_ylim(lo, hi)
+    ax.set_yticks(ticks)
     ax.yaxis.set_major_formatter(pct)
     ax.set_xlim(0.7, 1400)
-    ax.text(1, 0.615, "DiLoCo at H=1 not shown: 31.7% ± 18.8\n(outer momentum is unstable when syncing every step)",
-            color=t["muted"], fontsize=8)
+    if d_start:
+        ax.text(1, lo + 0.01, f"DiLoCo at H=1 not shown: {diloco[0][0]:.1%} ± {diloco[1][0]:.1%}",
+                color=t["muted"], fontsize=8)
     # (b) failures
     ax = axes[1]
-    style(ax, t, "Graceful under failures", "DiLoCo, H=50: accuracy vs. per-round worker failure rate")
+    style(ax, t, "Site failures", "DiLoCo, H=50: per-round site failure rate")
     ax.errorbar(fail, fail_acc[0], yerr=fail_acc[1], color=t["s1"], linewidth=2, marker="o", markersize=6,
                 capsize=0, elinewidth=1.2, markeredgecolor=t["bg"], markeredgewidth=1.5)
     ax.set_xticks(fail, [f"{f}%" for f in fail])
-    ax.set_ylim(0.60, 0.80)
-    ax.set_yticks([0.60, 0.65, 0.70, 0.75, 0.80])
+    ax.set_ylim(lo, hi)
+    ax.set_yticks(ticks)
     ax.yaxis.set_major_formatter(pct)
-    ax.text(30, 0.697 - 0.022, "−6 pts at 30%", ha="center", color=t["text"], fontsize=9)
+    drop = (fail_acc[0][-1] - fail_acc[0][0]) * 100
+    ax.text(29, fail_acc[0][-1] - fail_acc[1][-1] - (hi - lo) * 0.03, f"{drop:+.1f} pts at 30%".replace("-", "\u2212"),
+            ha="right", va="top", color=t["text"], fontsize=9)
     # (c) guardrails
     ax = axes[2]
-    style(ax, t, "Screening saves the model", "5% of updates corrupted")
-    bars = ax.bar([0, 1], [0.756, 0.100], width=0.55, color=[t["s1"], t["off"]], edgecolor=t["bg"], linewidth=2)
-    ax.set_xticks([0, 1], ["screening on", "screening off"])
-    ax.set_ylim(0, 0.85)
-    ax.set_yticks([0, 0.2, 0.4, 0.6, 0.8])
+    style(ax, t, "Update screening", "5% of updates corrupted")
+    vals = [guard[True], guard[False]]
+    ax.bar([0, 1], vals, width=0.55, color=[t["s1"], t["off"]], edgecolor=t["bg"], linewidth=2)
+    ax.set_xticks([0, 1], ["on", "off"])
+    ax.set_ylim(0, 1.0)
+    ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
     ax.yaxis.set_major_formatter(pct)
-    for x, v, note in [(0, 0.756, "75.6%"), (1, 0.100, "10.0% (chance)")]:
-        ax.text(x, v + 0.025, note, ha="center", color=t["text"], fontsize=9.5)
-    fig.text(0.012, 0.015, "* Benchmark runs on CIFAR-10 in the simulator: 4 workers, 2,000 local steps each, "
-             "mean ± std over 3 seeds.", color=t["muted"], fontsize=7.5)
-    fig.subplots_adjust(left=0.05, right=0.985, top=0.80, bottom=0.17)
+    for x, v in enumerate(vals):
+        ax.text(x, v + 0.03, f"{v:.1%}", ha="center", color=t["text"], fontsize=9.5)
+    # (d) per site: alone vs federated
+    ax = axes[3]
+    style(ax, t, "Alone vs. together", "Each site's own test accuracy; federated = DiLoCo, H=10")
+    x = np.arange(len(SITE_KEYS))
+    a = [ms(alone[k])[0] for k in SITE_KEYS]
+    f = [ms(fed[k])[0] for k in SITE_KEYS]
+    ax.bar(x - 0.19, a, width=0.36, color=t["off"], edgecolor=t["bg"], linewidth=1, label="site alone")
+    ax.bar(x + 0.19, f, width=0.36, color=t["s1"], edgecolor=t["bg"], linewidth=1, label="federated")
+    ax.set_xticks(x, SHORT)
+    ax.set_ylim(0, 1.12)
+    ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
+    ax.yaxis.set_major_formatter(pct)
+    ax.legend(frameon=False, fontsize=8.5, labelcolor=t["text"], loc="upper right", ncol=2,
+              handlelength=1.0, borderaxespad=0.0)
+    fig.text(0.012, 0.015, "Simulator, six MedMNIST sites (one per worker), 2,000 local steps per site, "
+             "mean ± std over 3 seeds. Accuracy is the unweighted mean over the six sites' test sets.",
+             color=t["muted"], fontsize=7.5)
+    fig.subplots_adjust(left=0.04, right=0.99, top=0.80, bottom=0.17)
     fig.savefig(f"{OUT}/results_{mode}.png", dpi=200, facecolor=t["bg"], bbox_inches="tight", pad_inches=0.15)
     plt.close(fig)
 print("done")

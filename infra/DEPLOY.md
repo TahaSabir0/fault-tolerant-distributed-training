@@ -11,7 +11,7 @@ This extends the existing private VM foundation. It reserves a public IP, deploy
 | Enrollment | Load balancer port 8443 to VM port 8001 | One-time token and CSR |
 | Admin API | VM loopback port 8002 | IAP SSH session |
 | Restart state | GCS artifact bucket | VM service account |
-| Cloud worker egress | Private worker subnet through Cloud NAT to HTTPS edge, package mirrors, and CIFAR-10 | Outbound only |
+| Cloud worker egress | Private worker subnet through Cloud NAT to HTTPS edge, package mirrors, and the MedMNIST download (Zenodo) | Outbound only |
 | Cloud worker admin SSH | IAP to each worker VM port 22 | IAM, OS Login, SSH key |
 
 The coordinator and optional worker VMs have no external IPs. Only Google frontend and health check ranges can reach coordinator ports 8000 and 8001. The IP-address server certificate is self-signed because this project has no domain. Workers explicitly trust it. It expires after 30 days.

@@ -145,7 +145,7 @@ def main(argv=None):
     parser.add_argument("--round-seconds", type=int, default=45)
     parser.add_argument("--required-updates", type=int, default=2)
     parser.add_argument("--local-steps", type=int, default=50)
-    parser.add_argument("--dataset", choices=("cifar10", "medmnist6"), default="cifar10",
+    parser.add_argument("--dataset", choices=("medmnist6", "cifar10"), default="medmnist6",
                         help="medmnist6: each worker is a hospital holding MedMNIST imaging modalities")
     parser.add_argument("--shard-mode", choices=("iid", "dirichlet", "site"), default=None,
                         help="how training data is split; default site for medmnist6, iid for cifar10")
@@ -194,9 +194,9 @@ def main(argv=None):
             store, issuer, artifacts=artifacts,
             ml_config={"local_steps": int(os.getenv("LOCAL_STEPS", "50")),
                        "num_shards": int(os.getenv("REQUIRED_UPDATES", "2")),
-                       "dataset": os.getenv("DATASET", "cifar10"),
+                       "dataset": os.getenv("DATASET", "medmnist6"),
                        "shard_mode": os.getenv("SHARD_MODE") or
-                       ("site" if os.getenv("DATASET") == "medmnist6" else "iid")},
+                       ("site" if os.getenv("DATASET", "medmnist6") == "medmnist6" else "iid")},
             worker_base_url=os.getenv("WORKER_BASE_URL", ""),
             round_seconds=int(os.getenv("ROUND_SECONDS", "45")),
             required_updates=int(os.getenv("REQUIRED_UPDATES", "2")),

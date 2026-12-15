@@ -14,7 +14,7 @@ import update_format as uf
 
 
 DEFAULT_ML_CONFIG = {
-    "dataset": "cifar10", "num_shards": 2, "shard_mode": "iid", "data_seed": 0,
+    "dataset": "medmnist6", "num_shards": 2, "shard_mode": "site", "data_seed": 0,
     "local_steps": 50, "batch_size": 64, "inner_optimizer": "adamw",
     "inner_lr": 0.001, "weight_decay": 0.0, "dirichlet_alpha": 0.5,
 }

@@ -130,8 +130,9 @@ class WorkerTaskTests(unittest.TestCase):
         trainer.device, trainer.model = torch.device("cpu"), build_model(0)
         trainer.train_set, trainer.optimizer_state, trainer.shard_key = synthetic_dataset(256), None, None
         task = {"worker_id": "alice", "round_id": 1, "model_version": 0, "shard_index": 1,
-                "num_shards": 2, "local_steps": 3, "batch_size": 32}
-        v0 = worker_task.initial_model_bytes()
+                "num_shards": 2, "local_steps": 3, "batch_size": 32,
+                "dataset": "cifar10", "shard_mode": "iid"}       # synthetic data: 10 classes, no sites
+        v0 = worker_task.initial_model_bytes(dataset="cifar10")
         update, info = trainer.run_task(task, v0)
         tensors, meta = uf.read_file(update)
         model, _ = uf.read_file(v0)

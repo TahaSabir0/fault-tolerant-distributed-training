@@ -6,7 +6,7 @@ Build and explain a distributed training system that keeps making progress when 
 
 ## What the system does
 
-1. The coordinator publishes a numbered model version and assigns distinct data shards to workers (MedMNIST hospital sites; CIFAR-10 in the first version).
+1. The coordinator publishes a numbered model version and assigns distinct data shards to workers (MedMNIST hospital sites).
 2. Each worker downloads that version, trains a small CNN for a fixed number of local steps, and uploads its result.
 3. The coordinator accepts results for the current round, combines them using a data-size-weighted average, saves a new model version, and starts the next round.
 4. Workers poll for assignments and send heartbeats. A worker can leave and later rejoin without stopping the others.

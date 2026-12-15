@@ -1,6 +1,8 @@
 # Live run: two laptops on the cloud coordinator
 
-This is the run whose numbers go in the presentation. The coordinator runs on the GCP VM, and both laptops connect over HTTPS with mTLS as workers. (Local `--local` mode only accepts connections from the same machine, so it can't be used for two computers.)
+This is the procedure and record of the cloud test run of 6 December. It ran on CIFAR-10, the benchmark the system was built on before the MedMNIST sites were added, and tests the deployment rather than the medical results. A MedMNIST run on the real coordinator, with a worker killed and rejoined, is in `ml/results/medmnist6/live_run/` and section 6a of `ML_CONTRIBUTION.md`. To repeat this procedure on MedMNIST, set `TF_VAR_dataset = 'medmnist6'` (the default) in step 2 and let each laptop download MedMNIST once with `python -c "import sys; sys.path.insert(0,'ml'); from data import load_medmnist6; load_medmnist6('ml/data')"`.
+
+The coordinator runs on the GCP VM, and both laptops connect over HTTPS with mTLS as workers. (Local `--local` mode only accepts connections from the same machine, so it can't be used for two computers.)
 
 The one-round cloud run on 6 December (H=1, one round, two CPU VMs) stays in the write-up as the pipeline smoke test. It verified the whole path end to end: enrollment, shard assignment, upload, merge, checkpoint. It wasn't meant to train the model.
 
@@ -169,7 +171,7 @@ python evaluate.py --models ../live_run/models --status-log ../live_run/live_sta
 python evaluate.py --models cloud-v1.safetensors --out results/cloud_smoke.json
 ```
 
-The first command prints accuracy for every version next to its round time, how long the round waited on its last slice, and any dropped slices. It also gives each laptop's step time, taken from the metadata in its update files, and checks whether the coordinator kept its round and version through the restart. The JSON fills section 6 of `ML_CONTRIBUTION.md` and the live cards in `ml_results.html`.
+The first command prints accuracy for every version next to its round time, how long the round waited on its last slice, and any dropped slices. It also gives each laptop's step time, taken from the metadata in its update files, and checks whether the coordinator kept its round and version through the restart. The JSON fills section 6 of `ML_CONTRIBUTION.md`. For the 6 December CIFAR-10 run, add `--dataset cifar10` to both commands..
 
 ## If something goes wrong
 

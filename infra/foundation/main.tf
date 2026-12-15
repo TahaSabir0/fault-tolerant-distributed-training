@@ -89,6 +89,7 @@ resource "google_compute_instance" "coordinator" {
       round_seconds                = var.round_seconds
       required_updates             = var.required_updates
       local_steps                  = var.local_steps
+      dataset                      = var.dataset
       progress_timeout_seconds     = var.progress_timeout_seconds
       failure_policy               = var.failure_policy
       cloud_worker_audience        = var.enable_cloud_workers ? "https://${google_compute_global_address.worker_edge.address}:8443/enroll-cloud" : ""

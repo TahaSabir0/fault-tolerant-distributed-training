@@ -8,7 +8,7 @@ resource "google_compute_subnetwork" "workers" {
   private_ip_google_access = true
 }
 
-# Public NAT provides outbound access to package mirrors, CIFAR-10, and the HTTPS edge.
+# Public NAT provides outbound access to package mirrors, the MedMNIST download, and the HTTPS edge.
 resource "google_compute_router" "workers" {
   count   = var.enable_cloud_workers ? 1 : 0
   name    = "training-worker-router"

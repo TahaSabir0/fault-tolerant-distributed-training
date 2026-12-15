@@ -10,8 +10,8 @@
 --updates     optional, the bucket's updates/ folder: adds each worker's training time
               per round, from the metadata the worker wrote into its update file
 
-Accuracy is on the full test set of --dataset (CIFAR-10 by default; for medmnist6 the
-per-site accuracy of the final version is printed too). It also works on a single
+Accuracy is on the full test set of --dataset (the six MedMNIST sites by default, with
+the per-site accuracy of the final version printed too). It also works on a single
 file: python evaluate.py --models cloud-v1.safetensors
 """
 
@@ -139,7 +139,7 @@ def main():
     parser.add_argument("--updates")
     parser.add_argument("--local-steps", type=int, default=50, help="H, to turn train time into step time")
     parser.add_argument("--log-every", type=float, default=1.0, help="status_log.py poll interval")
-    parser.add_argument("--dataset", choices=DATASETS, default="cifar10")
+    parser.add_argument("--dataset", choices=DATASETS, default="medmnist6")
     parser.add_argument("--data-root", default="data")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--out", default="results/live_run.json")

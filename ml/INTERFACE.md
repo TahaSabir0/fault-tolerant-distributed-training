@@ -47,7 +47,7 @@ rollback and for evaluating accuracy afterwards.
 - Every worker downloads the dataset itself and computes its own slice from
   `(dataset, num_shards, shard_index, shard_mode, data_seed)`, so no data is sent. With
   `"site"`, a slice is whole hospital sites (MedMNIST modalities): site g goes to slice
-  g % num_shards. `dataset` defaults to `"cifar10"` and `shard_mode` to `"iid"` when absent.
+  g % num_shards. `dataset` defaults to `"medmnist6"` and `shard_mode` to `"site"` when absent.
 - The coordinator keeps each worker's usual `shard_index` fixed. Under the default
   `failure_policy = "drop"`, a dead worker's slice is left out of that round and its owner trains
   it again on rejoin. Under `"reassign"`, a live worker may receive the unsubmitted slice as an

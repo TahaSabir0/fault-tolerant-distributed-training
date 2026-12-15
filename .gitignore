@@ -9,7 +9,10 @@ __pycache__/
 state.json
 state.tmp
 ml/data/
-ml/results/
+ml/results/*
+!ml/results/medmnist6/
+ml/results/medmnist6/logs/
+ml/results/medmnist6/*.png
 *.pt
 artifacts/
 infra/foundation/.local/

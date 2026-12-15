@@ -1,4 +1,4 @@
-"""Small CNN for 32x32 images (MedMNIST sites padded from 28x28, or CIFAR-10).
+"""Small CNN for 32x32 images (MedMNIST sites padded from 28x28).
 
 No BatchNorm on purpose: BatchNorm running statistics are buffers that do not
 average cleanly across workers. Every entry in the state dict is a trainable

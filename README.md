@@ -26,7 +26,8 @@ This repository is a small federated training system built for a distributed sys
 - [What it does](#what-it-does)
 - [How a round works](#how-a-round-works)
 - [The six sites](#the-six-sites)
-- [Results*](#results)
+- [Results](#results)
+- [Who built it](#who-built-it)
 - [Quick start](#quick-start)
 - [Cloud deployment](#cloud-deployment)
 - [Repository layout](#repository-layout)
@@ -89,28 +90,33 @@ A site that rejoins downloads the latest version and starts with a fresh inner o
 - **One model with per-site heads.** The CNN (about 360K parameters, no BatchNorm, so every weight averages cleanly) has a 41-way output layer in which each site owns its own label range. A site's loss and predictions use only its own classes. When updates are combined, each site's output rows are averaged only over the sites that own them, so a site's head is never diluted by the others' zero updates.
 - **Inputs.** Grayscale modalities are copied into three channels, and 28×28 images are padded to 32×32. Crops are used for augmentation. Horizontal flips are not, because abdominal CT has left/right organ labels.
 - **Uneven sites.** The sites differ in size by 20×, and the shared backbone is weighted by sample count. Small sites like chest X-ray have little pull on it. This is part of what the experiments measure.
-- **The question.** Does training together help each modality compared with training alone? Does that benefit survive rare syncing and sites dropping out? And which modalities lose the most?
+- **The question.** Does each modality gain from training together, or would it be better off alone? How rarely can sites sync, and what do crashes, stragglers and corrupted updates cost?
 
-## Results*
+## Results
 
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/results_dark.png">
-  <img alt="Three panels. Left: test accuracy against local steps between syncs; DiLoCo peaks at 76.7% at H=10 and stays above FedAvg up to H=50. Middle: accuracy falls from 75.9% to 69.7% as the per-round worker failure rate rises from 0% to 30%. Right: with 5% corrupted updates, screening keeps 75.6% accuracy; without it the model collapses to 10%, chance." src="docs/figures/results_light.png" width="900">
+  <img alt="Four panels. Sync interval: DiLoCo peaks at 77.3% mean site accuracy with a sync every 10 steps and holds 73.2% at 50, while FedAvg falls to 61.3%; both collapse beyond 200. Failures: accuracy falls from 73.2% with no failures to 57.8% at a 30% per-round failure rate. Screening: 73.4% with update screening, 16.2% without it. Alone vs. together: every site's accuracy trained alone is equal to or above its federated accuracy; the largest gap is retinal OCT." src="docs/figures/results_light.png" width="900">
 </picture>
 </p>
 
-- **Syncing rarely costs almost nothing.** DiLoCo with a sync every 50 steps reaches 76.0%, against 73.5% for averaging after every step, in 1/15 of the simulated time.
-- **Failures cost about 2 points per 10% failure rate.** At 30%, when a typical round merges only about two of four updates, the model still beats a single machine given the same time.
-- **Screening is essential.** Without screening, 5% corrupted updates send every seed to chance accuracy.
+All numbers are the unweighted mean of the six sites' test accuracies, over 3 seeds, from the simulator (2,000 local steps per site).
 
-Full tables, including stragglers and the single-machine baselines, are in [ml/README.md](ml/README.md#results). To produce the per-site results:
+- **Rare syncing works, within limits.** DiLoCo with a sync every 10 steps reaches 77.3%, above syncing after every step (74.5%), with a tenth of the communication. At 50 steps it still holds 73.2%, while plain averaging (FedAvg) falls to 61.3%. Beyond 200 steps both collapse to 45–58%: each site trains a different modality, so the local models drift apart between syncs.
+- **Failures cost accuracy gradually.** With sites going down at random, accuracy falls from 73.2% to 70.5%, 68.8%, 65.4% and 57.8% at 5, 10, 20 and 30% per-round failure rates. Waiting for slow sites keeps accuracy but makes rounds 2–3× longer; skipping them at the deadline costs 0.6 points at a 10% straggler rate and 3.2 at 30%.
+- **Screening is essential.** With 5% of updates corrupted, screening and rollback keep 73.4%. Without them every seed collapses to 16.2%, below chance for most sites.
+- **Sharing does not beat specializing here.** Trained alone with the same per-site budget, the sites average 80.7%; the best federated setting reaches 77.3%. Blood cells (88.5% vs. 88.4% alone) and chest X-ray (86.2% vs. 86.5%) roughly tie; retinal OCT loses the most (59.6% vs. 70.0%), then pathology and abdominal CT (about 4–5 points each). Syncing after every step does not close the gap (74.5%), so the cost comes from six different modalities sharing one small network, not from rare communication.
+
+The last result is the useful one for medical imaging. A shared model is not automatically a better model when sites hold different modalities with different labels; collaboration has to earn its place per site. The obvious next steps are a larger backbone, per-site adapters on a shared trunk, and the more common federated setting where hospitals hold the same task with different patients.
+
+**The real system.** The same protocol runs through the actual coordinator and worker code over HTTP. In a local run on MedMNIST with two workers (three sites each, DiLoCo, a sync every 50 steps, 40 rounds), one worker was killed after version 8. The coordinator marked it dead 18 s later, closed rounds 9–11 without its slice (about 20 s each), and gave the slice back when the worker rejoined. The final model scored 71.0%, against 73.8% ± 1.2 for the simulator with the same settings and no failure. Median step time was 0.03 s and a clean round took 2 s. Files: [`ml/results/medmnist6/live_run/`](ml/results/medmnist6/live_run/).
+
+Per-configuration tables are in [ml/README.md](ml/README.md#results); every result file is in [`ml/results/medmnist6/`](ml/results/medmnist6/). To reproduce:
 
     cd ml
-    python sweep.py all --dataset medmnist6       # grids + each site alone, 3 seeds
+    python sweep.py all                           # every grid + each site alone, 3 seeds (~4 h on a laptop CPU)
     python plot.py --results results/medmnist6    # figures + per-site alone vs. federated table
-
-<sub>*Measured on CIFAR-10, the benchmark the system was first built and tuned on (`--dataset cifar10`). MedMNIST runs use the same code and grids.</sub>
 
 ## Quick start
 
@@ -167,11 +173,11 @@ By default (`failure_policy = "drop"`), once every slice has either submitted or
 
 For cloud ML mode, generate `models/v0.safetensors` on a laptop with the matching `--dataset`, upload it to the artifact bucket, then set `enable_ml_training = true` in Terraform and apply. The VM needs only Python's standard library. Worker traffic uses the HTTPS load balancer and client certificates; model and update files pass through the coordinator's binary routes. An ML round closes when every data slice submits or belongs to an unavailable worker; heartbeats and step progress decide which workers are unavailable.
 
-The deployed coordinator reads `DATASET` (default `cifar10`) and `SHARD_MODE` from its environment; Terraform does not set them yet, so a cloud MedMNIST run needs them added to the VM's service environment.
+Terraform passes the `dataset` variable (default `medmnist6`) to the coordinator, which sends it to every worker with its task; `SHARD_MODE` defaults to `site` for MedMNIST.
 
 Set `enable_cloud_workers = true` to create two private CPU worker VMs that run unattended. Their outbound traffic uses Cloud NAT, while SSH remains IAP-only. On first boot, each VM proves its Google VM identity, creates its private key, and enrolls for its own certificate automatically; see [infra/DEPLOY.md](infra/DEPLOY.md). The worker service runs a configured number of rounds and retains its data cache on the VM disk.
 
-In GCP, the system has run a one-round smoke test with two cloud CPU workers, and two-laptop training runs over mTLS, including one where a worker was stopped and rejoined ([ml/LIVE_RUN.md](ml/LIVE_RUN.md), [cloud-design.html](cloud-design.html)).
+In GCP, the system has run a one-round smoke test with two cloud CPU workers and training runs with two laptops as workers over mTLS. These were end-to-end tests of the deployment, run on an earlier benchmark dataset before the MedMNIST sites were added; the worker failure and rejoin path was tested in the local runs above ([ml/LIVE_RUN.md](ml/LIVE_RUN.md), [cloud-design.html](cloud-design.html)).
 
 To check the cloud configuration:
 
@@ -189,11 +195,16 @@ See [infra/DEPLOY.md](infra/DEPLOY.md) before creating paid cloud resources. Kee
 | [`coordinator/`](coordinator/) | HTTP API, round logic, Google API adapters, and service unit |
 | [`worker/`](worker/) | Worker enrollment, model transfer, training loop, and dummy smoke test |
 | [`infra/`](infra/) | Terraform for the state bucket, the private VM, and the HTTPS worker edge, plus [DEPLOY.md](infra/DEPLOY.md) |
+| [`ml/results/medmnist6/`](ml/results/medmnist6/) | Every simulator result file, the per-site table, and the local real-system run |
 | [`docs/`](docs/) | README figures and the script that draws them |
 | [`ml/ML_CONTRIBUTION.md`](ml/ML_CONTRIBUTION.md) | ML write-up: model choice, experiments, results, live-run tables |
 | [`ml/LIVE_RUN.md`](ml/LIVE_RUN.md) | The two-laptop training run: settings, failure script, commands |
 | [`node-failure-policy.md`](node-failure-policy.md) | Why a dead worker's slice is dropped instead of reassigned |
 | [`PLAN.md`](PLAN.md) | Original project scope and roadmap |
+
+## Who built it
+
+Built with **Anwar Reghai** as a two-person project. Anwar built the coordinator service and the cloud side: the Terraform for the private VM, the HTTPS edge with mutual TLS and certificate enrollment, the cloud worker VMs, and stall detection and slice reassignment. Taha Sabir built the ML side: the model, data sharding and the six-site MedMNIST setup, the worker training task, update combining with DiLoCo, update screening and rollback, the failure simulator, and all experiments in this README. [`ml/ML_CONTRIBUTION.md`](ml/ML_CONTRIBUTION.md) describes the ML work in more detail.
 
 ## Data and citation
 

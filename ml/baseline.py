@@ -10,7 +10,6 @@ test images: the no-collaboration reference for the multi-site runs.
 Examples:
     python baseline.py --dataset medmnist6 --steps 8000                     # all sites pooled
     python baseline.py --dataset medmnist6 --site chest-xray --steps 2000   # one site alone
-    python baseline.py --dataset cifar10 --steps 8000 --out results/baseline_8000.json
 """
 
 import argparse
@@ -50,7 +49,7 @@ def run(train_set, test_set, steps=8000, batch_size=64, optimizer="adamw", lr=1e
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dataset", choices=DATASETS, default="cifar10")
+    parser.add_argument("--dataset", choices=DATASETS, default="medmnist6")
     parser.add_argument("--site", help="train and test on this site only (medmnist6), e.g. chest-xray")
     parser.add_argument("--steps", type=int, default=8000)
     parser.add_argument("--batch-size", type=int, default=64)

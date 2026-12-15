@@ -17,7 +17,6 @@ slow_policy="wait" the round lasts as long as its slowest worker; with
 
 Examples:
     python simulate.py --dataset medmnist6 --shard-mode site --workers 6 --total-steps 2000 --fail-rate 0.1
-    python simulate.py --dataset cifar10 --workers 4 --total-steps 2000 --local-steps 50 --fail-rate 0.1
 """
 
 import argparse
@@ -39,7 +38,7 @@ from train import clone_state, evaluate, evaluate_sites, local_train, pick_devic
 
 @dataclass
 class SimConfig:
-    dataset: str = "cifar10"         # "medmnist6" (six hospital sites) or "cifar10"
+    dataset: str = "medmnist6"       # "medmnist6" (six hospital sites) or "cifar10" (system tests)
     workers: int = 4
     total_steps: int = 2000          # local steps per worker over the whole run (fixed compute budget)
     local_steps: int = 50            # H: local steps between syncs

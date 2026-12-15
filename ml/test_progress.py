@@ -10,7 +10,7 @@ from train import local_train
 
 class TrainingProgressTests(unittest.TestCase):
     def test_reports_each_completed_optimizer_step(self):
-        # A tiny in-memory dataset exercises the training loop without CIFAR downloads.
+        # A tiny in-memory dataset exercises the training loop without dataset downloads.
         dataset = Dataset(torch.zeros((4, 3, 32, 32), dtype=torch.uint8),
                           torch.tensor([0, 1, 0, 1]))
         model = torch.nn.Sequential(torch.nn.Flatten(), torch.nn.Linear(3072, 2))

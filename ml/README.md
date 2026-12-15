@@ -3,14 +3,10 @@
 Training code, update combining, guardrails, and a single-process simulator for running the
 experiments without the cloud. Needs only `torch`, `numpy`, and `matplotlib` (for plots).
 
-Two datasets, picked with `--dataset`:
-
-- `medmnist6`: six MedMNIST modalities, one per hospital site (pathology, dermatoscopy,
-  blood-cells, retinal-oct, chest-xray, abdominal-ct). Use with `--shard-mode site` so each
-  worker holds whole sites. About 360 MB, downloaded to `ml/data/medmnist/` on first use.
-- `cifar10`: the benchmark the system was first built on (about 170 MB). Still the default.
-
-Both are checksum-verified.
+The data is `medmnist6`: six MedMNIST modalities, one per hospital site (pathology,
+dermatoscopy, blood-cells, retinal-oct, chest-xray, abdominal-ct). Use `--shard-mode site` so
+each worker holds whole sites. About 360 MB, MD5-checked, downloaded to `ml/data/medmnist/` on
+first use. (`--dataset cifar10` remains for end-to-end tests of the deployment.)
 
 Run everything from inside `ml/`.
 
@@ -19,7 +15,7 @@ Run everything from inside `ml/`.
 | File | What it does |
 | --- | --- |
 | `model.py` | `SmallCNN`, about 360K parameters (about 1.4 MB fp32 / 0.7 MB fp16). No BatchNorm, so every weight averages cleanly. 41 outputs for medmnist6, with each site owning its own label range. |
-| `data.py` | MedMNIST six-site and CIFAR-10 loaders; deterministic IID, Dirichlet, or per-site shards; batch sampler with crop (and, for CIFAR-10, flip) augmentation. |
+| `data.py` | MedMNIST six-site loader; deterministic per-site, IID, or Dirichlet shards; batch sampler with crop augmentation. |
 | `train.py` | `local_train(...)`: what a worker runs each round (start from global, H steps, return new weights). `evaluate(...)` and `evaluate_sites(...)` (accuracy per modality). Each site is trained and scored only on its own classes. |
 | `aggregate.py` | `pseudo_gradient`, `OuterOptimizer("avg")` = FedAvg, `OuterOptimizer("nesterov")` = DiLoCo. |
 | `guardrails.py` | Reject NaN/Inf updates and updates whose norm is >10x the median; staleness check; loss-spike rollback monitor. |
@@ -38,7 +34,7 @@ Run everything from inside `ml/`.
 | `status_log.py` | Live run: records the coordinator's admin status every second on the VM, prints round closes, drops and rejoins. Standard library only. |
 | `evaluate.py` | Live run: scores every saved model version on the test set (per site for medmnist6) and lines it up with the status log and update metadata. |
 | `LIVE_RUN.md` | Live run procedure: settings, failure script, commands. |
-| `ML_CONTRIBUTION.md` | Full write-up of the ML side. `ml_results.html` is the visual version. |
+| `ML_CONTRIBUTION.md` | Full write-up of the ML side. |
 
 ## Quick start
 
@@ -49,16 +45,9 @@ Six hospitals, one modality each:
     python simulate.py --dataset medmnist6 --shard-mode site --workers 6 --total-steps 2000 --fail-rate 0.1
     python baseline.py --dataset medmnist6 --site chest-xray --steps 2000   # one hospital alone
     python baseline.py --dataset medmnist6 --steps 8000                     # all sites pooled
-    python sweep.py all --dataset medmnist6       # grids + isolated sites, 3 seeds -> results/medmnist6/
-    python plot.py --results results/medmnist6    # figures + results/medmnist6/sites.md
-
-The original CIFAR-10 setup:
-
-    python baseline.py --dataset cifar10 --steps 2000
-    python simulate.py --dataset cifar10 --workers 4 --total-steps 2000 --local-steps 50 --fail-rate 0.1
     python sweep.py sync --quick                  # smoke-test a grid
-    python sweep.py all                           # full grids, 3 seeds (long)
-    python plot.py
+    python sweep.py all                           # grids + isolated sites, 3 seeds -> results/medmnist6/
+    python plot.py --results results/medmnist6    # figures + results/medmnist6/sites.md
 
 ## How a round works (same in the simulator and the real system)
 
@@ -83,69 +72,78 @@ A slow worker is either waited for (`--slow-policy wait`) or skipped at a deadli
   measured upload/download once the real endpoint exists. That plot is what shows why rare
   syncing (DiLoCo) matters.
 
-## Not done here (waiting on the transport/deployment decisions)
+GPU: optional. `device="auto"` uses CUDA when a CUDA build of torch is installed. The model is
+small enough that the full sweep runs on a laptop CPU.
 
-- Wiring `local_train` / `OuterOptimizer` into `worker/worker.py` and `coordinator/core.py`.
-- How weights travel (Cloud Storage vs HTTP endpoint) and where combining runs (the VM cannot
-  install torch or numpy right now).
-- DDP / torchft baselines.
+## Results
 
-GPU: the installed torch is the CPU build. For the RTX 4060, install the CUDA build
-(`pip install torch --index-url https://download.pytorch.org/whl/cu128`); `device="auto"` picks it up.
-
-## Results*
-
-<sub>*These results were measured on CIFAR-10, the benchmark the system was first built and tuned on. The MedMNIST six-site grids run with the same code (`python sweep.py all --dataset medmnist6`) and their numbers will replace these.</sub>
-
-Full sweep, 4 workers, 2000 local steps each, 3 seeds, mean +- std test accuracy.
-Run on Dec 3 2026 in the simulator (`python sweep.py all`, one process per seed on an RTX 4060
-laptop GPU, about 75 min total). `sim_time` uses the defaults `--step-time 0.05 --comm-time 1.0`,
-not a measured network yet. Result JSONs are in `results/` (not committed); charts are in `figures/`.
+Full sweep in the simulator: six workers, one MedMNIST site each, 2,000 local steps per site,
+3 seeds. Run on 15 December 2026 (`python sweep.py all`, one process per seed on a laptop CPU,
+about 4 h). Every number is the unweighted mean of the six sites' test accuracies, mean +- std
+over seeds, so the two large sites do not dominate. `sim_time` uses the defaults
+`--step-time 0.05 --comm-time 1.0`, not a measured network. Every result file is in
+[`results/medmnist6/`](results/medmnist6/).
 
 **Sync interval (H local steps between syncs)**
 
 | H | FedAvg (avg) | DiLoCo (nesterov) | sim_time |
 | --- | --- | --- | --- |
-| 1 | 0.735 +- 0.005 | 0.317 +- 0.188 | 2100 s |
-| 10 | 0.748 +- 0.012 | **0.767 +- 0.005** | 300 s |
-| 50 | 0.742 +- 0.005 | 0.760 +- 0.003 | 140 s |
-| 200 | 0.739 +- 0.002 | 0.734 +- 0.005 | 110 s |
-| 500 | 0.734 +- 0.002 | 0.718 +- 0.003 | 104 s |
+| 1 | 0.745 +- 0.007 | 0.577 +- 0.028 | 2100 s |
+| 10 | 0.731 +- 0.006 | 0.773 +- 0.009 | 300 s |
+| 50 | 0.613 +- 0.005 | 0.732 +- 0.005 | 140 s |
+| 200 | 0.520 +- 0.016 | 0.575 +- 0.061 | 110 s |
+| 500 | 0.472 +- 0.025 | 0.446 +- 0.018 | 104 s |
 
-- Syncing rarely costs almost nothing: DiLoCo at H=50 beats every-step averaging (76.0% vs 73.5%)
-  in 1/15 of the simulated time.
-- DiLoCo's outer momentum is unstable at H=1 (one seed near chance), so H=1 should be compared
-  against plain averaging. DiLoCo's advantage disappears by H=200.
+- DiLoCo at H=10 is the best setting (77.3%), above every-step averaging (74.5%) with a tenth
+  of the syncs. At H=50 it keeps 73.2% while FedAvg falls to 61.3%.
+- Beyond H=200 both collapse. The sites hold different modalities, so local models drift apart
+  between syncs; DiLoCo's outer momentum delays this but does not prevent it.
+- DiLoCo is unstable at H=1, where its momentum (tuned for rare syncs) overshoots; compare H=1
+  against plain averaging.
 
-The remaining grids all use DiLoCo with H=50.
+The remaining grids use DiLoCo with H=50.
 
-**Worker failures** (chance per worker per round of going down):
-0% 0.759 +- 0.005, 5% 0.752 +- 0.005, 10% 0.736 +- 0.018, 20% 0.709 +- 0.013, 30% 0.697 +- 0.004.
-Accuracy falls off gradually, about 2 points per 10% failure rate.
+**Site failures** (chance per site per round of going down):
+0% 0.732 +- 0.005, 5% 0.705 +- 0.007, 10% 0.688 +- 0.031, 20% 0.654 +- 0.020, 30% 0.578 +- 0.046.
+Accuracy falls gradually, about 5 points per 10% failure rate. Seeds vary more at high rates,
+because a failure removes a whole modality from that round.
 
-**Stragglers** (4x slower workers):
+**Stragglers** (4x slower sites):
 
 | slow rate | wait | skip at deadline |
 | --- | --- | --- |
-| 10% | 0.760 +- 0.002 | 0.754 +- 0.004 |
-| 30% | 0.761 +- 0.005 | 0.736 +- 0.009 |
+| 10% | 0.732 +- 0.005 | 0.726 +- 0.014 |
+| 30% | 0.732 +- 0.005 | 0.700 +- 0.025 |
 
-Waiting keeps accuracy flat but costs time. Skipping is nearly free at 10% slow and costs about
-2.5 points at 30%.
+Waiting keeps accuracy unchanged but makes rounds 2-3x longer in simulated time (290 s and
+400 s against 140 s). Skipping at the deadline keeps rounds short and costs 0.6 points at a 10%
+slow rate and 3.2 at 30%.
 
-**Guardrails** (5% of updates corrupted): screening and rollback on 0.756 +- 0.004, off
-0.100 +- 0.000 (all three seeds collapse to chance). This is the clearest result: without
-screening, corrupted updates destroy the model.
+**Guardrails** (5% of updates corrupted): screening and rollback on 0.734 +- 0.015, off
+0.162 +- 0.000. All three seeds collapse without screening.
 
-**Two workers** (simulator, DiLoCo H=50, seed 0, to match the two-laptop run): 1000 steps per
-worker 0.655, 2000 steps 0.720. The real two-laptop run scored 0.653 at 1000 steps.
+**Alone vs. together** (`results/medmnist6/sites.md` has the same comparison from `plot.py`).
+"Alone" trains one model per site for the same 2,000 steps and scores it on that site's test set.
 
-**Single-machine baseline** (`baseline.py`, 3 seeds): 2000 steps 0.694 +- 0.007, 8000 steps
-0.786 +- 0.009.
+| Site | Alone | Federated, DiLoCo H=10 | Federated, H=50 | H=50, 30% failures |
+| --- | --- | --- | --- | --- |
+| pathology | 0.757 | 0.711 | 0.620 | 0.525 |
+| dermatoscopy | 0.748 | 0.733 | 0.712 | 0.608 |
+| blood-cells | 0.884 | 0.885 | 0.851 | 0.564 |
+| retinal-oct | 0.700 | 0.596 | 0.537 | 0.424 |
+| chest-xray | 0.865 | 0.862 | 0.837 | 0.764 |
+| abdominal-ct | 0.891 | 0.850 | 0.836 | 0.583 |
+| **mean** | **0.807** | **0.773** | **0.732** | **0.578** |
 
-- Same wall-clock (2000 sequential steps): 4 workers with DiLoCo at H=50 beat one machine by about
-  6.5 points (76.0% vs 69.4%).
-- Same total compute (8000 steps): one machine is about 2.6 points ahead (78.6% vs 76.0%; the best
-  distributed setting, H=10, is 1.9 behind). That gap is the accuracy cost of splitting the work.
 
-Not yet done: `sim_time` with a measured `--comm-time` from the real deployment.
+No site gains from training together. Blood cells and chest X-ray tie; retinal OCT loses the
+most. FedAvg at H=1, which is close to training one shared model jointly, reaches 0.745, still
+below 0.807, so the gap comes from six modalities sharing one 360K-parameter network, not from
+syncing rarely.
+
+**Real system, local run** (`results/medmnist6/live_run/`): the coordinator and two workers ran
+over HTTP on one machine, each worker holding three sites, DiLoCo H=50, 40 rounds. One worker
+was killed (SIGKILL) after version 8; the coordinator marked it dead after 18 s, closed rounds
+9-11 without its slice, and returned the slice when the worker rejoined. Final mean site accuracy
+0.710; the simulator with the same settings and no failure gives 0.738 +- 0.012
+(`live_run/simulator/`). Median step 0.03 s, clean round 2 s, model file 1.44 MB.

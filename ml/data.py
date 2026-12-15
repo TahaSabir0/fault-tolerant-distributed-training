@@ -2,7 +2,7 @@
 
 Two datasets:
   medmnist6  six MedMNIST modalities, one per hospital site (the medical setup)
-  cifar10    CIFAR-10, the benchmark the system was first built and tuned on
+  cifar10    CIFAR-10, kept for end-to-end system tests of the deployment
 
 Images stay as uint8 in memory and are normalized per batch. Loading needs only
 numpy and torch, not torchvision or the medmnist package.
@@ -177,7 +177,7 @@ def _medmnist_split(arrays, split, offset):
         images = np.repeat(images[:, None], 3, axis=1)
     else:
         images = images.transpose(0, 3, 1, 2)
-    images = np.pad(images, ((0, 0), (0, 0), (2, 2), (2, 2)))   # 28x28 -> 32x32, same CNN as CIFAR-10
+    images = np.pad(images, ((0, 0), (0, 0), (2, 2), (2, 2)))   # 28x28 -> 32x32 for the shared CNN
     labels = arrays[f"{split}_labels"].reshape(-1).astype(np.int64) + offset
     return images, labels
 

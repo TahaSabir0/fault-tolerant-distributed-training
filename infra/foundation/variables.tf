@@ -72,9 +72,20 @@ variable "failure_policy" {
 }
 
 variable "required_updates" {
-  description = "Expected worker count and number of CIFAR-10 shards."
+  description = "Expected worker count; each worker holds an equal share of the data slices."
   type        = number
   default     = 2
+}
+
+variable "dataset" {
+  description = "Training data: medmnist6 (six hospital sites) or cifar10 (system tests)."
+  type        = string
+  default     = "medmnist6"
+
+  validation {
+    condition     = contains(["medmnist6", "cifar10"], var.dataset)
+    error_message = "dataset must be \"medmnist6\" or \"cifar10\"."
+  }
 }
 
 variable "local_steps" {

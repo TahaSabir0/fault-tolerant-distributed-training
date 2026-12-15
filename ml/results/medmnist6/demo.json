@@ -1,0 +1,276 @@
+{
+ "config": {
+  "dataset": "medmnist6",
+  "workers": 6,
+  "total_steps": 500,
+  "local_steps": 50,
+  "batch_size": 64,
+  "inner_optimizer": "adamw",
+  "inner_lr": 0.001,
+  "outer": "nesterov",
+  "outer_lr": null,
+  "outer_momentum": null,
+  "shard_mode": "site",
+  "dirichlet_alpha": 0.5,
+  "seed": 0,
+  "fail_rate": 0.1,
+  "down_rounds": 3,
+  "slow_rate": 0.1,
+  "slowdown": 4.0,
+  "corrupt_rate": 0.1,
+  "coordinator_crashes": [
+   5
+  ],
+  "slow_policy": "skip",
+  "deadline_factor": 1.5,
+  "screen_updates": true,
+  "rollback": true,
+  "step_time": 0.05,
+  "comm_time": 1.0,
+  "eval_every": 1,
+  "eval_limit": 2000,
+  "checkpoint_path": "/private/tmp/claude-501/s/298245302059/scratchpad/demo_ckpt.pt",
+  "device": "auto"
+ },
+ "rounds": 10,
+ "final_test_loss": 1.6427855560166393,
+ "final_test_acc": 0.5007498125468632,
+ "final_site_acc": {
+  "pathology": 0.21378830075263977,
+  "dermatoscopy": 0.6703242063522339,
+  "blood-cells": 0.4013446271419525,
+  "retinal-oct": 0.2529999911785126,
+  "chest-xray": 0.8285256624221802,
+  "abdominal-ct": 0.6190797686576843,
+  "site_mean": 0.4976770927508672
+ },
+ "sim_time": 42.5,
+ "real_seconds": 70.90625309944153,
+ "schedule": {
+  "ok": 45,
+  "corrupt": 6,
+  "slow": 2,
+  "down": 7
+ },
+ "totals": {
+  "rejoins": 2,
+  "skipped_slow": 2,
+  "rejected": 6,
+  "rollbacks": 0,
+  "coordinator_restarts": 1,
+  "empty_rounds": 0
+ },
+ "history": [
+  {
+   "round": 0,
+   "model_version": 1,
+   "sim_time": 3.5,
+   "steps_done": 50,
+   "participants": 5,
+   "train_loss": 1.3460135697325069,
+   "rejected": {
+    "3": "non-finite"
+   },
+   "states": [
+    "ok",
+    "ok",
+    "ok",
+    "corrupt",
+    "ok",
+    "ok"
+   ],
+   "test_loss": 2.143415283203125,
+   "test_acc": 0.2115,
+   "loss_spike": false
+  },
+  {
+   "round": 1,
+   "model_version": 2,
+   "sim_time": 7.0,
+   "steps_done": 100,
+   "participants": 6,
+   "train_loss": 1.2219451035559177,
+   "rejected": {},
+   "states": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "test_loss": 1.9079249877929687,
+   "test_acc": 0.3635,
+   "loss_spike": false
+  },
+  {
+   "round": 2,
+   "model_version": 3,
+   "sim_time": 10.5,
+   "steps_done": 150,
+   "participants": 4,
+   "train_loss": 1.0893571566541989,
+   "rejected": {
+    "3": "non-finite",
+    "0": "norm 3.18e+03 > 10.0x median 3.76"
+   },
+   "states": [
+    "corrupt",
+    "ok",
+    "ok",
+    "corrupt",
+    "ok",
+    "ok"
+   ],
+   "test_loss": 1.71348779296875,
+   "test_acc": 0.414,
+   "loss_spike": false
+  },
+  {
+   "round": 3,
+   "model_version": 4,
+   "sim_time": 14.0,
+   "steps_done": 200,
+   "participants": 6,
+   "train_loss": 1.0032681248585382,
+   "rejected": {},
+   "states": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "test_loss": 1.6354052734375,
+   "test_acc": 0.4315,
+   "loss_spike": false
+  },
+  {
+   "round": 4,
+   "model_version": 5,
+   "sim_time": 18.75,
+   "steps_done": 250,
+   "participants": 5,
+   "train_loss": 0.9412315221726895,
+   "rejected": {},
+   "states": [
+    "ok",
+    "slow",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "test_loss": 1.9831087036132813,
+   "test_acc": 0.431,
+   "loss_spike": false
+  },
+  {
+   "round": 5,
+   "model_version": 6,
+   "sim_time": 27.25,
+   "steps_done": 300,
+   "participants": 4,
+   "train_loss": 0.9805838496387006,
+   "rejected": {
+    "2": "non-finite"
+   },
+   "states": [
+    "ok",
+    "ok",
+    "corrupt",
+    "ok",
+    "ok",
+    "down"
+   ],
+   "test_loss": 1.64251611328125,
+   "test_acc": 0.369,
+   "loss_spike": false
+  },
+  {
+   "round": 6,
+   "model_version": 7,
+   "sim_time": 30.75,
+   "steps_done": 350,
+   "participants": 4,
+   "train_loss": 1.0487160935997963,
+   "rejected": {},
+   "states": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "down",
+    "down"
+   ],
+   "test_loss": 1.6166580810546876,
+   "test_acc": 0.4525,
+   "loss_spike": false
+  },
+  {
+   "round": 7,
+   "model_version": 8,
+   "sim_time": 34.25,
+   "steps_done": 400,
+   "participants": 3,
+   "train_loss": 1.0188030996918678,
+   "rejected": {
+    "2": "non-finite"
+   },
+   "states": [
+    "ok",
+    "ok",
+    "corrupt",
+    "ok",
+    "down",
+    "down"
+   ],
+   "test_loss": 1.7977935791015625,
+   "test_acc": 0.436,
+   "loss_spike": false
+  },
+  {
+   "round": 8,
+   "model_version": 9,
+   "sim_time": 39.0,
+   "steps_done": 450,
+   "participants": 3,
+   "train_loss": 0.9849103035032749,
+   "rejected": {
+    "3": "non-finite"
+   },
+   "states": [
+    "ok",
+    "slow",
+    "ok",
+    "corrupt",
+    "down",
+    "ok"
+   ],
+   "test_loss": 1.5884844970703125,
+   "test_acc": 0.454,
+   "loss_spike": false
+  },
+  {
+   "round": 9,
+   "model_version": 10,
+   "sim_time": 42.5,
+   "steps_done": 500,
+   "participants": 5,
+   "train_loss": 0.8574660277962686,
+   "rejected": {},
+   "states": [
+    "ok",
+    "ok",
+    "down",
+    "ok",
+    "ok",
+    "ok"
+   ],
+   "test_loss": 1.6030101928710938,
+   "test_acc": 0.5005,
+   "loss_spike": false
+  }
+ ]
+}

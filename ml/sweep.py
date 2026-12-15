@@ -68,7 +68,7 @@ def isolated(train_set, test_set, steps, seeds, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("grid", choices=["sync", "failures", "stragglers", "guardrails", "isolated", "all"])
-    parser.add_argument("--dataset", choices=DATASETS, default="cifar10")
+    parser.add_argument("--dataset", choices=DATASETS, default="medmnist6")
     parser.add_argument("--workers", type=int, default=None, help="default: 6 for medmnist6, 4 for cifar10")
     parser.add_argument("--total-steps", type=int, default=2000)
     parser.add_argument("--seeds", type=int, nargs="*", default=SEEDS)
