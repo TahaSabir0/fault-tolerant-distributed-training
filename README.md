@@ -1,72 +1,142 @@
 # Fault-Tolerant Multi-Site Training for Medical Imaging
 
-A small federated training system built for a distributed systems course. Each worker is a hospital that keeps its images to itself: six [MedMNIST](https://medmnist.com) imaging modalities act as six sites, and they train one shared CNN by exchanging only model updates. A coordinator runs on a private Google Cloud VM while workers train on laptops or cloud VMs. Sites can crash, stall, or send corrupted updates, and training keeps going. The dummy worker remains available for a quick smoke test.
+<p>
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" />
+  <img alt="PyTorch" src="https://img.shields.io/badge/PyTorch-EE4C2C?style=flat-square&logo=pytorch&logoColor=white" />
+  <img alt="MedMNIST" src="https://img.shields.io/badge/data-MedMNIST%20v3-00a888?style=flat-square" />
+  <img alt="Google Cloud" src="https://img.shields.io/badge/Google%20Cloud-4285F4?style=flat-square&logo=googlecloud&logoColor=white" />
+  <img alt="Terraform" src="https://img.shields.io/badge/Terraform-7B42BC?style=flat-square&logo=terraform&logoColor=white" />
+</p>
 
-## Medical imaging setup
+**Can six hospitals that never share an image train one model together, and keep training when some of them crash, stall, or send corrupted updates?**
 
-| Site | MedMNIST dataset | Classes | Train images |
-| --- | --- | --- | --- |
-| pathology | PathMNIST (colon histology) | 9 | 89,996 |
-| dermatoscopy | DermaMNIST (skin lesions) | 7 | 7,007 |
-| blood-cells | BloodMNIST (blood-cell microscopy) | 8 | 11,959 |
-| retinal-oct | OCTMNIST (retinal OCT) | 4 | 97,477 |
-| chest-xray | PneumoniaMNIST (pediatric chest X-ray) | 2 | 4,708 |
-| abdominal-ct | OrganAMNIST (abdominal CT, axial) | 11 | 34,561 |
+This repository is a small federated training system built for a distributed systems course. Six [MedMNIST](https://medmnist.com) imaging modalities act as six hospital sites. Each site trains a shared CNN on its own images and sends only weight updates to a coordinator. The coordinator screens the updates, combines them, checkpoints, and moves on without any site that has gone quiet. The same code runs as a single-process simulator with seeded failure schedules and as a real deployment: a private Google Cloud VM, with laptops or cloud VMs as workers over mutual TLS.
 
-- **No data sharing.** Each worker loads only its own sites (`shard_mode = "site"`). Only weight updates travel.
-- **One model, per-site heads.** The CNN has a 41-way output layer in which every site owns its own label range. A site's loss and predictions use only its own classes, so the layer acts as six heads on a shared backbone. Grayscale modalities are copied into three channels, and 28×28 images are padded to 32×32.
-- **Per-site evaluation.** Every run reports test accuracy for each modality and their unweighted mean, alongside overall accuracy.
-- **The question.** Does training together help each modality compared with training alone (`python ml/sweep.py isolated --dataset medmnist6`)? Does that benefit survive sparse syncing and sites dropping out? And which modalities lose the most?
-- Sites differ in size by 20× (chest X-ray 4.7k images, retinal OCT 97k), and the coordinator weights updates by sample count. Small sites have little pull on the shared backbone, which is part of what the experiments measure.
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/sites_dark.png">
+  <img alt="Four sample images from each of the six sites: pathology, dermatoscopy, blood cells, retinal OCT, chest X-ray and abdominal CT." src="docs/figures/sites_light.png" width="900">
+</picture>
+</p>
 
-Horizontal flips are turned off because abdominal CT has left/right organ labels. Data comes from MedMNIST v3 on Zenodo, about 360 MB, MD5-checked. DermaMNIST is CC BY-NC 4.0 and the other five are CC BY 4.0. Cite Yang et al., *MedMNIST v2*, Scientific Data 2023.
+---
+
+## Contents
+
+- [What it does](#what-it-does)
+- [How a round works](#how-a-round-works)
+- [The six sites](#the-six-sites)
+- [Results*](#results)
+- [Quick start](#quick-start)
+- [Cloud deployment](#cloud-deployment)
+- [Repository layout](#repository-layout)
+- [Data and citation](#data-and-citation)
+
+---
+
+## What it does
+
+| | |
+| --- | --- |
+| **No data sharing** | Each worker loads only its own sites. Only weight updates (about 1.4 MB, safetensors with SHA-256) travel. |
+| **Survives worker failures** | A site that stops sending heartbeats, or stops making progress, is dropped for that round. Its data is trained again when it rejoins from the latest model. |
+| **Handles stragglers** | Slow workers are either waited for or skipped at a deadline. |
+| **Rejects bad updates** | Updates with NaN/Inf, or with a norm far above the recent median, are rejected. A loss-spike monitor rolls back to the last good model. |
+| **Survives coordinator crashes** | The coordinator writes an atomic checkpoint before announcing each version and resumes exactly from it. |
+| **Syncs rarely** | Workers take H local steps between syncs. A DiLoCo outer optimizer (Nesterov momentum on the averaged update) makes rare syncing cost almost nothing. |
+| **Per-site evaluation** | Every run reports accuracy per modality. A train-alone baseline for each site measures what collaboration is worth to it. |
+
+## How a round works
+
+```mermaid
+flowchart LR
+  subgraph sites ["Hospital sites: images stay local"]
+    direction TB
+    P["Pathology"]
+    D["Dermatoscopy"]
+    B["Blood cells"]
+    O["Retinal OCT"]
+    X["Chest X-ray"]
+    T["Abdominal CT"]
+  end
+  C["Coordinator<br/>private GCP VM<br/>screen → combine → checkpoint"]
+  G[("Cloud Storage<br/>models · updates · state")]
+  sites -- "weight updates over mTLS" --> C
+  C -- "model version v+1" --> sites
+  C <--> G
+```
+
+1. The coordinator holds global model version `v`.
+2. Each live site downloads `v`, trains H local steps on its own images, and uploads `delta = global - local` with its sample count.
+3. The coordinator drops stale updates and screens the rest.
+4. The outer optimizer combines the accepted updates into version `v+1`.
+5. The coordinator evaluates `v+1` and rolls back if the loss spiked.
+6. It writes a checkpoint, then announces `v+1`.
+
+A site that rejoins downloads the latest version and starts with a fresh inner optimizer. [node-failure-policy.md](node-failure-policy.md) explains why a dead site's data is dropped for the round instead of being reassigned.
+
+## The six sites
+
+| Site | MedMNIST dataset | Classes | Train / test images |
+| --- | --- | ---: | ---: |
+| `pathology` | PathMNIST, colon histology | 9 | 89,996 / 7,180 |
+| `dermatoscopy` | DermaMNIST, skin lesions | 7 | 7,007 / 2,005 |
+| `blood-cells` | BloodMNIST, blood-cell microscopy | 8 | 11,959 / 3,421 |
+| `retinal-oct` | OCTMNIST, retinal OCT | 4 | 97,477 / 1,000 |
+| `chest-xray` | PneumoniaMNIST, pediatric chest X-ray | 2 | 4,708 / 624 |
+| `abdominal-ct` | OrganAMNIST, axial abdominal CT | 11 | 34,561 / 17,778 |
+
+- **One model with per-site heads.** The CNN (about 360K parameters, no BatchNorm, so every weight averages cleanly) has a 41-way output layer in which each site owns its own label range. A site's loss and predictions use only its own classes. When updates are combined, each site's output rows are averaged only over the sites that own them, so a site's head is never diluted by the others' zero updates.
+- **Inputs.** Grayscale modalities are copied into three channels, and 28×28 images are padded to 32×32. Crops are used for augmentation. Horizontal flips are not, because abdominal CT has left/right organ labels.
+- **Uneven sites.** The sites differ in size by 20×, and the shared backbone is weighted by sample count. Small sites like chest X-ray have little pull on it. This is part of what the experiments measure.
+- **The question.** Does training together help each modality compared with training alone? Does that benefit survive rare syncing and sites dropping out? And which modalities lose the most?
 
 ## Results*
 
-The simulator sweeps measure sync interval, site failures, stragglers, and update screening; the tables are in [ml/README.md](ml/README.md#results). Highlights: syncing every 50 local steps with DiLoCo beats syncing every step at 1/15 of the simulated time; accuracy drops about 2 points per 10% failure rate; without update screening, 5% corrupted updates collapse the model to chance.
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/results_dark.png">
+  <img alt="Three panels. Left: test accuracy against local steps between syncs; DiLoCo peaks at 76.7% at H=10 and stays above FedAvg up to H=50. Middle: accuracy falls from 75.9% to 69.7% as the per-round worker failure rate rises from 0% to 30%. Right: with 5% corrupted updates, screening keeps 75.6% accuracy; without it the model collapses to 10%, chance." src="docs/figures/results_light.png" width="900">
+</picture>
+</p>
 
-<sub>*Results so far were measured on CIFAR-10, the benchmark the system was first built and tuned on (`--dataset cifar10`). The MedMNIST runs use the same code and grids; their numbers will replace these.</sub>
+- **Syncing rarely costs almost nothing.** DiLoCo with a sync every 50 steps reaches 76.0%, against 73.5% for averaging after every step, in 1/15 of the simulated time.
+- **Failures cost about 2 points per 10% failure rate.** At 30%, when a typical round merges only about two of four updates, the model still beats a single machine given the same time.
+- **Screening is essential.** Without screening, 5% corrupted updates send every seed to chance accuracy.
 
-## How it works
+Full tables, including stragglers and the single-machine baselines, are in [ml/README.md](ml/README.md#results). To produce the per-site results:
 
-    Worker laptops
-        | HTTPS + worker certificate
-        v
-    Google Cloud load balancer
-        |
-        v
-    Private coordinator VM
-        |
-        v
-    Cloud Storage artifact bucket
+    cd ml
+    python sweep.py all --dataset medmnist6       # grids + each site alone, 3 seeds
+    python plot.py --results results/medmnist6    # figures + per-site alone vs. federated table
 
-The coordinator assigns numbered rounds and data slices, accepts worker updates, tracks heartbeats, and saves its state to Cloud Storage. When a worker stops reporting, the round closes without its slice and the coordinator averages the updates that arrived. A restarted coordinator loads the saved state and continues. One-time invitations enroll laptop workers for client certificates through Google Certificate Authority Service.
+<sub>*Measured on CIFAR-10, the benchmark the system was first built and tuned on (`--dataset cifar10`). MedMNIST runs use the same code and grids.</sub>
 
-The VM has no public IP. IAP and OS Login provide administrative SSH access. Terraform defines the network, VM, bucket, load balancer, firewall rules, and certificate trust configuration.
+## Quick start
 
-## Repository layout
+Needs Python 3.10+ and `ml/requirements.txt` (torch, numpy, safetensors, matplotlib). A GPU is optional.
 
-| Path | Purpose |
-| --- | --- |
-| coordinator/ | HTTP API, round logic, Google API adapters, and service unit |
-| worker/ | Worker enrollment, model transfer, training loop, and dummy smoke test |
-| ml/ | Taha's CNN trainer, MedMNIST site loader, simulator, and safetensors update format |
-| infra/bootstrap/ | Terraform for the remote-state bucket |
-| infra/foundation/ | Terraform for the private VM and HTTPS worker edge |
-| infra/DEPLOY.md | Staged deployment, worker enrollment, failure demo, and teardown |
-| PLAN.md | Project scope and roadmap |
-| node-failure-policy.md | Why a dead worker's slice is dropped for the round instead of reassigned |
-| ml/LIVE_RUN.md | The two-laptop training run: settings, failure script, step-by-step commands |
-| ml/ML_CONTRIBUTION.md | ML write-up: model choice, experiments, results, live-run tables |
-| ml/ml_results.html | Visual version of the results for the presentation (open in a browser) |
+    python -m pip install -r ml/requirements.txt
+    cd ml && python -m unittest test_ml.py test_interface.py    # ~20 s, synthetic data, no download
 
-## Current scope
+**Simulator.** Six sites, 10% chance per round that a site goes down:
 
-The ML path has run in GCP once as a one-round smoke test: two cloud CPU workers, one local step each, both updates merged into `v1.safetensors`. The two-laptop training run with the settings chosen by the simulator sweep (H=50, DiLoCo, drop policy, 20 rounds, one worker killed and rejoined) is described in [ml/LIVE_RUN.md](ml/LIVE_RUN.md). The project targets two workers and light training. Cloud Storage holds coordinator checkpoints, model versions, and worker updates; no SQL database is required for this scope.
+    python simulate.py --dataset medmnist6 --shard-mode site --workers 6 --total-steps 2000 --fail-rate 0.1
+    python baseline.py --dataset medmnist6 --site chest-xray --steps 2000    # one site alone
 
-By default (`failure_policy = "drop"`), once every slice has either submitted or belongs to an unavailable worker, the coordinator closes the round and combines the updates it received, weighted by sample count. A worker is unavailable after the heartbeat timeout, or when it keeps sending heartbeats without completing a step for the configured progress timeout. The dropped slice is not trained that round; its owner trains it again when it rejoins, starting from the latest model. A late result from the original worker is rejected. Setting `failure_policy = "reassign"` instead has a live worker train the missing slice in the same round, which keeps every slice in each update at the cost of a longer round. `node-failure-policy.md` explains the choice. The coordinator can recover after its process or VM restarts once the VM is running again. It does not automatically replace a stopped VM or provide zero-downtime coordinator failover.
+The first run downloads MedMNIST (about 360 MB, MD5-checked) into `ml/data/`.
 
-## Local checks
+**The real system on one machine.** Run from the repository root, with each command in its own terminal:
+
+    python ml/worker_task.py init --dataset medmnist6 --out v0.safetensors
+    python coordinator/app.py --local --ml --dataset medmnist6 --state-file artifacts/coordinator.json --initial-model v0.safetensors
+    python worker/worker.py run --local --ml --worker-id alice --rounds 2
+    python worker/worker.py run --local --ml --worker-id bob --rounds 2
+
+With two workers, each one holds three of the six sites. `--required-updates 6` gives one site per worker. Stop a worker mid-run to watch the coordinator close the round without it, then restart it to see it rejoin. The coordinator stores model and update files under `artifacts/`. Use a fresh state file and artifact folder for each new experiment. In local mode the coordinator listens only on 127.0.0.1:8000 and uses no cloud credentials.
+
+<details>
+<summary>Dummy coordinator smoke test (no ML dependencies)</summary>
 
 To run the dummy coordinator without GCP, start it in one terminal from the repository root:
 
@@ -79,15 +149,21 @@ In two other terminals, run one worker each:
 
 The coordinator listens only on 127.0.0.1:8000 in local mode. Workers register test identities automatically. No cloud credentials, certificates, or bucket are used. The local checkpoint is state.json, ignored by Git.
 
-For a local multi-site run, install `ml/requirements.txt` on the worker machine and create the initial model once:
+</details>
 
-    python -m pip install -r ml/requirements.txt
-    python ml/worker_task.py init --dataset medmnist6 --out v0.safetensors
-    python coordinator/app.py --local --ml --dataset medmnist6 --state-file artifacts/coordinator.json --initial-model v0.safetensors
-    python worker/worker.py run --local --ml --worker-id alice --rounds 2
-    python worker/worker.py run --local --ml --worker-id bob --rounds 2
+## Cloud deployment
 
-Run the two worker commands in separate terminals. With two workers each one holds three of the six sites; `--required-updates 6` gives one site per worker. The first run downloads MedMNIST into `ml/data/`. Use `--dataset cifar10` (and `init --dataset cifar10`) for the original CIFAR-10 setup. The coordinator stores binary files under `artifacts/`; its JSON checkpoint holds paths and version numbers. To start a new experiment, use a fresh state file and artifact directory.
+The coordinator runs on a Google Cloud VM with no public IP. IAP and OS Login provide administrative SSH access. Workers reach it through an HTTPS load balancer with client certificates. One-time invitations enroll laptop workers through Google Certificate Authority Service, and cloud worker VMs enroll themselves with their Google VM identity. Terraform defines the network, VM, bucket, load balancer, firewall rules, and certificate trust. Cloud Storage holds checkpoints, model versions, and worker updates.
+
+    Worker laptops / VMs
+        | HTTPS + worker certificate
+        v
+    Google Cloud load balancer
+        |
+        v
+    Private coordinator VM  <-->  Cloud Storage artifact bucket
+
+By default (`failure_policy = "drop"`), once every slice has either submitted or belongs to an unavailable worker, the coordinator closes the round and combines the updates it received, weighted by sample count. A worker is unavailable after the heartbeat timeout, or when it keeps sending heartbeats without completing a step for the configured progress timeout. The dropped slice is not trained that round; its owner trains it again when it rejoins, starting from the latest model. A late result from the original worker is rejected. Setting `failure_policy = "reassign"` instead has a live worker train the missing slice in the same round, which keeps every slice in each update at the cost of a longer round. `node-failure-policy.md` explains the choice. The coordinator can recover after its process or VM restarts once the VM is running again. It does not automatically replace a stopped VM or provide zero-downtime coordinator failover.
 
 For cloud ML mode, generate `models/v0.safetensors` on a laptop with the matching `--dataset`, upload it to the artifact bucket, then set `enable_ml_training = true` in Terraform and apply. The VM needs only Python's standard library. Worker traffic uses the HTTPS load balancer and client certificates; model and update files pass through the coordinator's binary routes. An ML round closes when every data slice submits or belongs to an unavailable worker; heartbeats and step progress decide which workers are unavailable.
 
@@ -95,11 +171,34 @@ The deployed coordinator reads `DATASET` (default `cifar10`) and `SHARD_MODE` fr
 
 Set `enable_cloud_workers = true` to create two private CPU worker VMs that run unattended. Their outbound traffic uses Cloud NAT, while SSH remains IAP-only. On first boot, each VM proves its Google VM identity, creates its private key, and enrolls for its own certificate automatically; see [infra/DEPLOY.md](infra/DEPLOY.md). The worker service runs a configured number of rounds and retains its data cache on the VM disk.
 
-To run the local checks from the repository root:
+In GCP, the system has run a one-round smoke test with two cloud CPU workers, and two-laptop training runs over mTLS, including one where a worker was stopped and rejoined ([ml/LIVE_RUN.md](ml/LIVE_RUN.md), [cloud-design.html](cloud-design.html)).
+
+To check the cloud configuration:
 
     python -m unittest discover -s coordinator -p "test_*.py"
-    python -m unittest discover -s ml -p "test_progress.py"
     terraform -chdir=infra/foundation fmt -check
     terraform -chdir=infra/foundation validate
 
 See [infra/DEPLOY.md](infra/DEPLOY.md) before creating paid cloud resources. Keep Terraform state, credentials, and certificate private keys out of Git.
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| [`ml/`](ml/) | Model, MedMNIST site loader, local training, update combining, guardrails, simulator, sweeps, plots, and the update file format |
+| [`coordinator/`](coordinator/) | HTTP API, round logic, Google API adapters, and service unit |
+| [`worker/`](worker/) | Worker enrollment, model transfer, training loop, and dummy smoke test |
+| [`infra/`](infra/) | Terraform for the state bucket, the private VM, and the HTTPS worker edge, plus [DEPLOY.md](infra/DEPLOY.md) |
+| [`docs/`](docs/) | README figures and the script that draws them |
+| [`ml/ML_CONTRIBUTION.md`](ml/ML_CONTRIBUTION.md) | ML write-up: model choice, experiments, results, live-run tables |
+| [`ml/LIVE_RUN.md`](ml/LIVE_RUN.md) | The two-laptop training run: settings, failure script, commands |
+| [`node-failure-policy.md`](node-failure-policy.md) | Why a dead worker's slice is dropped instead of reassigned |
+| [`PLAN.md`](PLAN.md) | Original project scope and roadmap |
+
+## Data and citation
+
+The data comes from MedMNIST v3 on [Zenodo](https://zenodo.org/records/10519652) and is downloaded on first use; none is stored in this repository. DermaMNIST is CC BY-NC 4.0, and the other five datasets are CC BY 4.0. If you use the data, cite:
+
+> Jiancheng Yang, Rui Shi, Donglai Wei, Zequan Liu, Lin Zhao, Bilian Ke, Hanspeter Pfister, Bingbing Ni. *MedMNIST v2: A large-scale lightweight benchmark for 2D and 3D biomedical image classification.* Scientific Data, 2023.
+
+The DiLoCo outer optimizer follows Douillard et al., *DiLoCo: Distributed Low-Communication Training of Language Models*, 2023.
