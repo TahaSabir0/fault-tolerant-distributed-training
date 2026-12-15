@@ -189,7 +189,7 @@ footer{padding:28px max(5vw,16px) 46px;color:var(--mute);font-size:14px}
 
 <section class="band" id="round"><div class="wrap">
 <h2>0. What happens in one round</h2>
-<p class="lede">The simulator and Anwar's real coordinator follow the same six steps.</p>
+<p class="lede">The simulator and the real coordinator follow the same six steps.</p>
 <div class="flow">
 <div class="step"><b>Publish</b><span>The coordinator posts the current shared model, version v</span></div>
 <div class="step"><b>Train alone</b><span>Each worker takes H steps on its own photos</span></div>
@@ -213,7 +213,7 @@ footer{padding:28px max(5vw,16px) 46px;color:var(--mute);font-size:14px}
 </div>
 <ul class="reasons">
 <li><b>No BatchNorm, so combining is plain arithmetic.</b><span>BatchNorm layers keep statistics about the photos each worker saw, and averaging those across workers is meaningless. Without them, the coordinator can average every number in plain Python.</span></li>
-<li><b>Cheap to send and to train.</b><span>1.4 MB per update, and it trains without a graphics card, which our cloud servers and Anwar's laptop need.</span></li>
+<li><b>Cheap to send and to train.</b><span>1.4 MB per update, and it trains without a graphics card, which our cloud servers and one of our laptops need.</span></li>
 <li><b>DiLoCo to combine.</b><span>It was built for machines that sync rarely. We used the paper's settings (step size 0.7, momentum 0.9) and compared it against FedAvg.</span></li>
 </ul>
 </div>
@@ -310,7 +310,7 @@ footer{padding:28px max(5vw,16px) 46px;color:var(--mute);font-size:14px}
 
 <section class="band" id="live"><div class="wrap">
 <h2>8. The real system <span class="tag">measured</span></h2>
-<p class="lede">The coordinator ran on a private Google Cloud server, and our two laptops connected to it as workers over mutual TLS, each with half the photos. Same settings: sync every 50 steps, DiLoCo. Taha's laptop trains on a GPU, Anwar's on a CPU.</p>
+<p class="lede">The coordinator ran on a private Google Cloud server, and our two laptops connected to it as workers over mutual TLS, each with half the photos. Same settings: sync every 50 steps, DiLoCo. One laptop trains on a GPU, the other on a CPU.</p>
 
 <div class="facts four">
 <div class="fact"><b>72.5%</b><span>after 40 rounds, 2,000 steps per laptop, with nothing going wrong</span></div>
@@ -342,9 +342,9 @@ footer{padding:28px max(5vw,16px) 46px;color:var(--mute);font-size:14px}
 <div><table>
 <thead><tr><th>What we did</th><th>What the coordinator did</th><th>Result</th></tr></thead>
 <tbody>
-<tr><td class="w">Anwar stopped his worker after round 4</td><td class="w">Closed rounds 5 and 6 with only Taha's update</td><td class="pass">handled</td></tr>
+<tr><td class="w">Laptop A stopped its worker after round 4</td><td class="w">Closed rounds 5 and 6 with only laptop B's update</td><td class="pass">handled</td></tr>
 <tr><td class="w">He restarted it after round 6</td><td class="w">Gave him back his slice; both updates combined again from round 7</td><td class="pass">handled</td></tr>
-<tr><td class="w">Wi-Fi off on Anwar's laptop around round 10</td><td class="w">Waited 18.5 s; his worker reconnected by itself and its update was combined</td><td class="pass">handled</td></tr>
+<tr><td class="w">Wi-Fi off on laptop A around round 10</td><td class="w">Waited 18.5 s; its worker reconnected by itself and its update was combined</td><td class="pass">handled</td></tr>
 <tr><td class="w">Both of us stopped after round 20</td><td class="w">Kept the model at version 20 and saved no empty round</td><td class="pass">handled</td></tr>
 <tr><td class="w">Updates rejected</td><td class="w">0 of 75</td><td></td></tr>
 </tbody></table></div>
@@ -357,8 +357,8 @@ footer{padding:28px max(5vw,16px) 46px;color:var(--mute);font-size:14px}
 <h3 class="sub3">Where the time goes</h3>
 <div class="pair even">
 <div class="tbars">
-<div class="tbar"><b>Taha's laptop (GPU)</b><div class="row"><i class="tr" style="width:8.3%"></i><i class="sy" style="width:91.7%"></i></div><small>0.008 s per step → 0.4 s training in a 4.7 s round</small></div>
-<div class="tbar"><b>Anwar's laptop (CPU)</b><div class="row"><i class="tr" style="width:20.8%"></i><i class="sy" style="width:79.2%"></i></div><small>0.019 s per step → 1.0 s training in a 4.7 s round</small></div>
+<div class="tbar"><b>Laptop B (GPU)</b><div class="row"><i class="tr" style="width:8.3%"></i><i class="sy" style="width:91.7%"></i></div><small>0.008 s per step → 0.4 s training in a 4.7 s round</small></div>
+<div class="tbar"><b>Laptop A (CPU)</b><div class="row"><i class="tr" style="width:20.8%"></i><i class="sy" style="width:79.2%"></i></div><small>0.019 s per step → 1.0 s training in a 4.7 s round</small></div>
 <div class="key" style="margin-top:2px"><span><i style="background:var(--acc)"></i>training</span><span><i style="background:var(--acc3)"></i>downloading, uploading, waiting</span></div>
 </div>
 <div>
@@ -527,10 +527,10 @@ function drawFault(s){const W=s.clientWidth,H=s.clientHeight,nr=narrow(W),l=nr?5
  R.grid.forEach((g,i)=>{if(!(g[0]&&g[1]))o.s+=`<rect x="${X(i+1)-cw/2}" y="${t}" width="${cw}" height="${H-b-t}" fill="${B}" opacity=".12"/>`});
  yGrid(o,[.3,.4,.5,.6,.7,.8],Y,l,W-r,v=>(v*100).toFixed(0)+'%');
  o.s+=P(R.clean.slice(1,40).map((v,i)=>[X(i+1),Y(v)]),G,2)+P(R.fault.slice(1).map((v,i)=>[X(i+1),Y(v)]),A,3);
- const ev=nr?[[5.5,'stop'],[11,'Wi-Fi'],[21,'both stop']]:[[5.5,'Anwar stops'],[11,'Wi-Fi off'],[21,'both stop']];
+ const ev=nr?[[5.5,'stop'],[11,'Wi-Fi'],[21,'both stop']]:[[5.5,'A stops'],[11,'Wi-Fi off'],[21,'both stop']];
  ev.forEach(([x,txt])=>o.s+=L(X(x),t-4,X(x),t+6,css('--ink'),1.5)+T(X(x),t-8,txt,'middle','',`font-weight="600"`));
  const gy=chartB+gap,rowH=gridH/2,rr=Math.max(2.5,Math.min(cw*.36,rowH*.32));
- ['Taha','Anwar'].forEach((w,k)=>o.s+=T(l-10,gy+rowH*(k+.5)+4,w,'end','m'));
+ ['Laptop B','Laptop A'].forEach((w,k)=>o.s+=T(l-10,gy+rowH*(k+.5)+4,w,'end','m'));
  R.grid.forEach((g,i)=>{[0,1].forEach(k=>{const cx=X(i+1),cy=gy+rowH*(k+.5);o.s+=g[k]?C(cx,cy,rr,A):C(cx,cy,rr-1,'none',`stroke="${B}" stroke-width="2"`)})});
  [1,5,10,15,20,25,30,35,39].forEach(v=>o.s+=T(X(v),H-b+20,v,'middle','m'));o.s+=T((l+W-r)/2,H-2,'round','middle','m');
  s.innerHTML=o.s}

@@ -2,7 +2,7 @@
 
 Taha Sabir · CS453, Gettysburg College · December 2026
 
-Anwar built the coordinator, the workers' networking, and the Google Cloud infrastructure. I built everything that decides what gets trained and how the pieces are combined: the model, the data split, the training loop each worker runs, the way the coordinator merges updates, the checks that throw out bad updates, and a simulator that runs the whole protocol in one process so we could test it before the cloud existed. This document covers why I picked the model and training method, which numbers we had to pin down, how I measured them, what came out, and what is still missing.
+I built everything that decides what gets trained and how the pieces are combined: the model, the data split, the training loop each worker runs, the way the coordinator merges updates, the checks that throw out bad updates, and a simulator that runs the whole protocol in one process so we could test it before the cloud existed. This document covers why I picked the model and training method, which numbers we had to pin down, how I measured them, what came out, and what is still missing.
 
 ## 1. The problem from the ML point of view
 
@@ -166,7 +166,7 @@ The simulator numbers above are complete. Two runs use the real coordinator. The
 
 ### 6a. Training run: two laptops on the cloud coordinator
 
-The coordinator runs on the private GCP VM behind the HTTPS load balancer. Anwar's laptop and mine are enrolled as workers with mTLS, and each laptop has one of the 2 IID data slices. The run uses H=50 and DiLoCo, the best setting in the sweep. Nothing was killed: this run measures training on real hardware, and the failure behavior is covered by the simulator results in section 5 and the local rehearsal in `ml/LIVE_RUN.md`.
+The coordinator runs on the private GCP VM behind the HTTPS load balancer. Two laptops are enrolled as workers with mTLS, and each laptop has one of the 2 IID data slices. The run uses H=50 and DiLoCo, the best setting in the sweep. Nothing was killed: this run measures training on real hardware, and the failure behavior is covered by the simulator results in section 5 and the local rehearsal in `ml/LIVE_RUN.md`.
 
 We ran it in two parts. The first 20 rounds took about 1 minute 36 seconds, roughly 5 s per round. Since that was fast, we continued from v20 to v40, so each laptop trained 2,000 steps, the same per-worker budget as the sweep. Restarting the workers between the two parts reset each laptop's inner AdamW state at round 21. The model and the outer momentum carried over, since the coordinator stores them.
 
@@ -175,7 +175,7 @@ We ran it in two parts. The first 20 rounds took about 1 minute 36 seconds, roug
 | Workers | 2 laptops (one trains on a GPU, one on CPU) |
 | Local steps per round (H) | 50 |
 | Rounds completed | 20, then continued to `[PLACEHOLDER: 40]` |
-| Median step time, Taha / Anwar | `[PLACEHOLDER]` / `[PLACEHOLDER]` |
+| Median step time, GPU laptop / CPU laptop | `[PLACEHOLDER]` / `[PLACEHOLDER]` |
 | Median round time | `[PLACEHOLDER]` (about 5 s from the first 20 rounds) |
 | Model download + update upload per round | about 2.9 MB (1.4 MB each way) |
 | Test accuracy at v20 (1,000 steps per laptop) | 65.26% |
@@ -214,11 +214,11 @@ The measured round time matters beyond the demo. Every simulated time in section
 
 The main finding is that rare syncing costs almost nothing in accuracy and saves almost all of the communication. DiLoCo at H=50 does 40 syncs where synchronous training does 2,000, and it ends more accurate. That matters for fault tolerance as much as speed: with fewer rounds there are fewer chances for a failure to land mid-round, and a lost round throws away 50 steps of one worker's work rather than forcing everyone to stop.
 
-Losing workers costs less than I expected. Weighting by the updates that actually arrived keeps every merge an unbiased step, so a dropped worker makes training noisier without pushing it in a wrong direction. At a 30% failure rate, when the average round merges only about two of the four updates, the model still finishes ahead of a single machine run for the same time. That gave Anwar and me a data-backed answer to the policy argument in `node-failure-policy.md`: drop the slice and keep going.
+Losing workers costs less than I expected. Weighting by the updates that actually arrived keeps every merge an unbiased step, so a dropped worker makes training noisier without pushing it in a wrong direction. At a 30% failure rate, when the average round merges only about two of the four updates, the model still finishes ahead of a single machine run for the same time. That gave us a data-backed answer to the policy argument in `node-failure-policy.md`: drop the slice and keep going.
 
 Bad data is the opposite. A single corrupted update, out of the 160 a run produces, destroyed the model in every seed. In this system, losing a worker costs a couple of points while letting one bad update through costs the whole run. The screening class is about 40 lines of code on the coordinator and it caught all 35 corrupted updates. I think it is the most useful piece of the ML side.
 
-Stragglers do not have a single right answer. Waiting keeps accuracy and costs time; skipping keeps time and costs accuracy once stragglers get common. In the real system Anwar's progress timeout plays the role of the deadline, and it should be set from measured step times, which is one more reason the live numbers matter.
+Stragglers do not have a single right answer. Waiting keeps accuracy and costs time; skipping keeps time and costs accuracy once stragglers get common. In the real system the coordinator's progress timeout plays the role of the deadline, and it should be set from measured step times, which is one more reason the live numbers matter.
 
 There are limits to all of this.
 

@@ -28,15 +28,15 @@ Expected result: roughly 60 to 68% test accuracy at round 20. The sweep reached 
 | When the logger shows | Do this | What should happen |
 | --- | --- | --- |
 | v0 to v8 | nothing | Both slices merge every round |
-| v8, then wait about 5 s | Anwar presses Ctrl+C on his worker | About 20 s later: `live workers 2 -> 1`, then `round closed -> v9 DROPPED=[...]` |
-| v9 to v11 | Taha trains alone | One slice per round; the model keeps improving |
-| v11 | Anwar reruns the same worker command | `live workers 1 -> 2`; he gets his old slice back |
+| v8, then wait about 5 s | Laptop A presses Ctrl+C on its worker | About 20 s later: `live workers 2 -> 1`, then `round closed -> v9 DROPPED=[...]` |
+| v9 to v11 | Laptop B trains alone | One slice per round; the model keeps improving |
+| v11 | Laptop A reruns the same worker command | `live workers 1 -> 2`; it gets its old slice back |
 | v14 (optional) | `sudo systemctl restart training-coordinator` on the VM | Logger says unreachable for a few seconds, then continues at the same round and version |
 | v20 | Both press Ctrl+C, then stop the logger | Done |
 
 ## Steps
 
-Commands are PowerShell. Steps 1 to 5 run on Anwar's laptop (except Taha's own enrollment in step 4), from `infra/foundation`, because his machine has the Terraform state and the GCP login. They set the same variables as `infra/DEPLOY.md`:
+Commands are PowerShell. Steps 1 to 5 run on laptop A (except laptop B's own enrollment in step 4), from `infra/foundation`, because that machine has the Terraform state and the GCP login. They set the same variables as `infra/DEPLOY.md`:
 
 ```powershell
 $projectId = gcloud config get-value project
@@ -54,7 +54,7 @@ gcloud compute instances stop training-worker-a training-worker-b --zone=us-east
 
 ### 2. Set H=50 on the coordinator
 
-Use the same inputs as the smoke test, changing only `local_steps`. Keep `worker_rounds` as it was so the worker VMs are left alone. Pass every input through `TF_VAR_*` environment variables: that's the approach that worked for Stage 4, and `-var="..."` flags failed in Anwar's PowerShell. Check the plan before applying: the coordinator VM should be updated in place, not replaced.
+Use the same inputs as the smoke test, changing only `local_steps`. Keep `worker_rounds` as it was so the worker VMs are left alone. Pass every input through `TF_VAR_*` environment variables: that's the approach that worked for Stage 4, and `-var="..."` flags failed in laptop A's PowerShell. Check the plan before applying: the coordinator VM should be updated in place, not replaced.
 
 ```powershell
 $env:TF_VAR_project_id = $projectId
@@ -98,21 +98,21 @@ gcloud compute ssh training-coordinator --zone=us-east1-b --project=$projectId -
 On the VM, create one invitation per laptop. Each token lasts ten minutes.
 
 ```bash
-curl -sS -X POST http://127.0.0.1:8002/admin/invitations -H 'Content-Type: application/json' -d '{"worker_id":"laptop-anwar"}'
-curl -sS -X POST http://127.0.0.1:8002/admin/invitations -H 'Content-Type: application/json' -d '{"worker_id":"laptop-taha"}'
+curl -sS -X POST http://127.0.0.1:8002/admin/invitations -H 'Content-Type: application/json' -d '{"worker_id":"laptop-a"}'
+curl -sS -X POST http://127.0.0.1:8002/admin/invitations -H 'Content-Type: application/json' -d '{"worker_id":"laptop-b"}'
 ```
 
-Confirm the new experiment has H=50. In a second terminal on Anwar's laptop:
+Confirm the new experiment has H=50. In a second terminal on laptop A:
 
 ```powershell
 gcloud storage cat "gs://$artifactBucket/state/coordinator.json" | Select-String '"local_steps"'
 ```
 
-Anwar sends Taha `infra/foundation/.local/server.crt` (the public certificate, never `server.key`), the edge IP, and Taha's token. Each laptop saves `server.crt` in the repository root and runs this from the root, with its own worker id and token:
+Laptop A sends laptop B `infra/foundation/.local/server.crt` (the public certificate, never `server.key`), the edge IP, and laptop B's token. Each laptop saves `server.crt` in the repository root and runs this from the root, with its own worker id and token:
 
 ```powershell
-$edgeIp = "PASTE_EDGE_IP"   # Taha only; Anwar already has it from the commands above
-python worker/worker.py enroll --url "https://${edgeIp}:8443" --server-cert server.crt --worker-id laptop-taha --token 'PASTE_TOKEN' --cert laptop-taha.crt --key laptop-taha.key
+$edgeIp = "PASTE_EDGE_IP"   # laptop B only; laptop A already has it from the commands above
+python worker/worker.py enroll --url "https://${edgeIp}:8443" --server-cert server.crt --worker-id laptop-b --token 'PASTE_TOKEN' --cert laptop-b.crt --key laptop-b.key
 ```
 
 Both laptops need `ml/requirements.txt` installed and CIFAR-10 already in `ml/data/`, so round 1 doesn't include a download. To fetch it once:
@@ -123,7 +123,7 @@ python -c "import sys; sys.path.insert(0,'ml'); from data import download_cifar1
 
 ### 5. Start the status logger on the VM
 
-From the repository root on Anwar's laptop:
+From the repository root on laptop A:
 
 ```powershell
 gcloud compute scp ml/status_log.py training-coordinator:~ --zone=us-east1-b --project=$projectId --tunnel-through-iap
@@ -139,17 +139,17 @@ Leave this window open and put it on the projector. It prints one line each time
 
 ### 6. Run both workers
 
-`--rounds 0` keeps each worker running until you press Ctrl+C. That way a restarted worker doesn't stop early on its own round count. Anwar:
+`--rounds 0` keeps each worker running until you press Ctrl+C. That way a restarted worker doesn't stop early on its own round count. Laptop A:
 
 ```powershell
-python worker/worker.py run --url "https://$edgeIp" --server-cert server.crt --cert laptop-anwar.crt --key laptop-anwar.key --ml --rounds 0
+python worker/worker.py run --url "https://$edgeIp" --server-cert server.crt --cert laptop-a.crt --key laptop-a.key --ml --rounds 0
 ```
 
-Taha runs the same command with `laptop-taha.crt` and `laptop-taha.key`. Then follow the failure script above.
+Laptop B runs the same command with `laptop-b.crt` and `laptop-b.key`. Then follow the failure script above.
 
-### 7. Collect everything for Taha
+### 7. Collect everything on laptop B
 
-When the run is done, copy the log back and download the models and updates. From the repository root on Anwar's laptop (`live_run/` is in `.gitignore`):
+When the run is done, copy the log back and download the models and updates. From the repository root on laptop A (`live_run/` is in `.gitignore`):
 
 ```powershell
 mkdir live_run
@@ -158,9 +158,9 @@ gcloud storage cp -r "gs://$artifactBucket/models" live_run/
 gcloud storage cp -r "gs://$artifactBucket/updates" live_run/
 ```
 
-Send Taha the `live_run` folder.
+Send the `live_run` folder to laptop B.
 
-### 8. Score it (Taha)
+### 8. Score it (laptop B)
 
 From `ml/`:
 

@@ -1,6 +1,6 @@
 # Handling a Dead Worker: Drop-and-Requeue vs. Same-Cycle Reassignment
 
-**Recommendation:** drop the dead worker for that cycle and put its shard back in the queue (Taha's approach). Anwar's reassignment idea can work too, but only in a modified form.
+**Recommendation:** drop the dead worker for that cycle and put its shard back in the queue. Reassigning the shard can work too, but only in a modified form.
 
 ## Does it matter how many workers contribute in a cycle?
 
