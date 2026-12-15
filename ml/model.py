@@ -1,4 +1,4 @@
-"""Small CNN for CIFAR-10.
+"""Small CNN for 32x32 images (MedMNIST sites padded from 28x28, or CIFAR-10).
 
 No BatchNorm on purpose: BatchNorm running statistics are buffers that do not
 average cleanly across workers. Every entry in the state dict is a trainable
@@ -25,10 +25,19 @@ class SmallCNN(nn.Module):
         return self.classifier(self.features(x))
 
 
-def build_model(seed=0):
-    """Same seed -> same initial weights on every machine."""
+def build_model(seed=0, num_classes=10):
+    """Same seed -> same initial weights on every machine.
+
+    medmnist6 uses 41 classes: one shared output layer in which each site owns its own
+    label range (see data.MEDMNIST_SITES), so it acts as per-site heads on a shared backbone.
+    """
     torch.manual_seed(seed)
-    return SmallCNN()
+    return SmallCNN(num_classes)
+
+
+def num_classes_of(state):
+    """Output size of a SmallCNN state dict, so a worker can rebuild the right model."""
+    return state["classifier.3.weight"].shape[0]
 
 
 def count_parameters(model):

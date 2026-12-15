@@ -10,7 +10,8 @@
 --updates     optional, the bucket's updates/ folder: adds each worker's training time
               per round, from the metadata the worker wrote into its update file
 
-Accuracy is on the full 10,000-image CIFAR-10 test set. It also works on a single
+Accuracy is on the full test set of --dataset (CIFAR-10 by default; for medmnist6 the
+per-site accuracy of the final version is printed too). It also works on a single
 file: python evaluate.py --models cloud-v1.safetensors
 """
 
@@ -24,9 +25,9 @@ from pathlib import Path
 import torch
 from safetensors.torch import load_file
 
-from data import load_cifar10
-from model import build_model
-from train import evaluate, pick_device
+from data import DATASETS, load_dataset
+from model import build_model, num_classes_of
+from train import evaluate, evaluate_sites, pick_device
 
 VERSION_RE = re.compile(r"^v(\d+)\.safetensors$")
 UPDATE_RE = re.compile(r"^s(\d+)-(.+)\.safetensors$")
@@ -138,14 +139,15 @@ def main():
     parser.add_argument("--updates")
     parser.add_argument("--local-steps", type=int, default=50, help="H, to turn train time into step time")
     parser.add_argument("--log-every", type=float, default=1.0, help="status_log.py poll interval")
+    parser.add_argument("--dataset", choices=DATASETS, default="cifar10")
     parser.add_argument("--data-root", default="data")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--out", default="results/live_run.json")
     args = parser.parse_args()
 
     device = pick_device(args.device)
-    _, test = load_cifar10(args.data_root)
-    model = build_model(0)
+    _, test = load_dataset(args.dataset, args.data_root)
+    model = None
 
     files = model_files(args.models)
     if not files:
@@ -159,6 +161,7 @@ def main():
     print(f"{'ver':>4} {'acc':>7} {'loss':>7} {'round s':>8} {'wait s':>7}  slices / dropped")
     for v, path in files.items():
         state = {k: t.float() for k, t in load_file(str(path)).items()}
+        model = model or build_model(0, num_classes_of(state))
         loss, acc = evaluate(model, state, test, device=device)
         row = {"version": v, "test_acc": round(acc, 4), "test_loss": round(loss, 4),
                "model_bytes": path.stat().st_size, **log_rounds.get(v, {})}
@@ -202,6 +205,9 @@ def main():
         "log_gaps": gaps,
         "model_bytes": rows[-1]["model_bytes"],
     }
+    site_acc = evaluate_sites(model, state, test, device=device)
+    if site_acc:
+        summary["final_site_acc"] = {k: round(v, 4) for k, v in site_acc.items()}
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"summary": summary, "rounds": rows}, indent=1), encoding="utf-8")

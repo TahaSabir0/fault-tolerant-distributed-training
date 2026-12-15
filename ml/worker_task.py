@@ -8,7 +8,9 @@ The worker process (worker/worker.py) handles HTTP, storage, and heartbeats, and
 `trainer` keeps the inner optimizer state between rounds. If the worker
 process restarts, a new WorkerTrainer starts fresh, which is the rejoin path.
 
-Also: python worker_task.py init --out v0.safetensors   (creates model version 0)
+The task names the dataset ("medmnist6" or "cifar10"), so every worker trains the same one.
+
+Also: python worker_task.py init --dataset medmnist6 --out v0.safetensors   (creates model version 0)
 """
 
 import argparse
@@ -19,11 +21,12 @@ from safetensors.torch import load as st_load
 from safetensors.torch import save as st_save
 
 from aggregate import pseudo_gradient
-from data import load_cifar10, shard_indices
-from model import build_model
+from data import DATASETS, NUM_CLASSES, load_dataset, make_shards
+from model import build_model, num_classes_of
 from train import local_train, pick_device
 
 TASK_DEFAULTS = {
+    "dataset": "cifar10",
     "local_steps": 50,
     "batch_size": 64,
     "inner_optimizer": "adamw",
@@ -42,18 +45,35 @@ def round_seed(base_seed, shard_index, round_id):
 
 class WorkerTrainer:
     def __init__(self, data_root="data", device="auto"):
+        # The dataset and model are loaded on the first task, which names the dataset.
         self.device = pick_device(device)
-        self.train_set, _ = load_cifar10(data_root)
-        self.model = build_model(0)
+        self.data_root = data_root
+        self.dataset_name = None
+        self.train_set = None
+        self.model = None
         self.optimizer_state = None
         self.shard_key = None
         self.shard = None
 
+    def _load(self, task):
+        name = task["dataset"]
+        if self.train_set is None or getattr(self, "dataset_name", name) != name:
+            self.train_set, _ = load_dataset(name, self.data_root)
+            self.dataset_name, self.shard_key = name, None
+
+    def _model_for(self, global_state):
+        classes = num_classes_of(global_state)
+        if self.model is None or num_classes_of(self.model.state_dict()) != classes:
+            self.model = build_model(0, classes)
+        return self.model
+
     def _shard(self, task):
-        key = (task["num_shards"], task["shard_index"], task["shard_mode"], task["data_seed"], task["dirichlet_alpha"])
+        self._load(task)
+        key = (task["dataset"], task["num_shards"], task["shard_index"], task["shard_mode"],
+               task["data_seed"], task["dirichlet_alpha"])
         if key != self.shard_key:
-            parts = shard_indices(self.train_set.labels.numpy(), task["num_shards"], task["data_seed"],
-                                  task["shard_mode"], task["dirichlet_alpha"])
+            parts = make_shards(self.train_set, task["num_shards"], task["data_seed"],
+                                task["shard_mode"], task["dirichlet_alpha"])
             self.shard = self.train_set.subset(parts[task["shard_index"]])
             self.shard_key = key
             self.optimizer_state = None   # new data slice: start the inner optimizer over
@@ -65,7 +85,7 @@ class WorkerTrainer:
         global_state = st_load(model_bytes)
         shard = self._shard(task)
         generator = torch.Generator().manual_seed(round_seed(task["data_seed"], task["shard_index"], task["round_id"]))
-        result = local_train(self.model, global_state, shard, task["local_steps"], generator,
+        result = local_train(self._model_for(global_state), global_state, shard, task["local_steps"], generator,
                              task["batch_size"], task["inner_optimizer"], task["inner_lr"],
                              task["weight_decay"], self.optimizer_state, self.device,
                              progress_callback=progress_callback)
@@ -84,8 +104,8 @@ class WorkerTrainer:
         return st_save(delta, metadata={k: str(v) for k, v in info.items()}), info
 
 
-def initial_model_bytes(seed=0):
-    state = {k: v.contiguous() for k, v in build_model(seed).state_dict().items()}
+def initial_model_bytes(seed=0, dataset="cifar10"):
+    state = {k: v.contiguous() for k, v in build_model(seed, NUM_CLASSES[dataset]).state_dict().items()}
     return st_save(state, metadata={"model_version": "0", "seed": str(seed)})
 
 
@@ -95,9 +115,10 @@ def main():
     init = sub.add_parser("init", help="write model version 0")
     init.add_argument("--out", default="v0.safetensors")
     init.add_argument("--seed", type=int, default=0)
+    init.add_argument("--dataset", choices=DATASETS, default="cifar10")
     args = parser.parse_args()
     with open(args.out, "wb") as handle:
-        handle.write(initial_model_bytes(args.seed))
+        handle.write(initial_model_bytes(args.seed, args.dataset))
     print(f"wrote {args.out}")
 
 

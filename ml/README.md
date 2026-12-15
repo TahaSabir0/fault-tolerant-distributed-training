@@ -2,7 +2,15 @@
 
 Training code, update combining, guardrails, and a single-process simulator for running the
 experiments without the cloud. Needs only `torch`, `numpy`, and `matplotlib` (for plots).
-CIFAR-10 is downloaded to `ml/data/` on first use (about 170 MB, checksum-verified).
+
+Two datasets, picked with `--dataset`:
+
+- `medmnist6`: six MedMNIST modalities, one per hospital site (pathology, dermatoscopy,
+  blood-cells, retinal-oct, chest-xray, abdominal-ct). Use with `--shard-mode site` so each
+  worker holds whole sites. About 360 MB, downloaded to `ml/data/medmnist/` on first use.
+- `cifar10`: the benchmark the system was first built on (about 170 MB). Still the default.
+
+Both are checksum-verified.
 
 Run everything from inside `ml/`.
 
@@ -10,33 +18,44 @@ Run everything from inside `ml/`.
 
 | File | What it does |
 | --- | --- |
-| `model.py` | `SmallCNN`, about 360K parameters (about 1.4 MB fp32 / 0.7 MB fp16). No BatchNorm, so every weight averages cleanly. |
-| `data.py` | CIFAR-10 loader, deterministic IID or non-IID (Dirichlet) shards, batch sampler with flip/crop augmentation. |
-| `train.py` | `local_train(...)`: what a worker runs each round (start from global, H steps, return new weights). `evaluate(...)`. |
+| `model.py` | `SmallCNN`, about 360K parameters (about 1.4 MB fp32 / 0.7 MB fp16). No BatchNorm, so every weight averages cleanly. 41 outputs for medmnist6, with each site owning its own label range. |
+| `data.py` | MedMNIST six-site and CIFAR-10 loaders; deterministic IID, Dirichlet, or per-site shards; batch sampler with crop (and, for CIFAR-10, flip) augmentation. |
+| `train.py` | `local_train(...)`: what a worker runs each round (start from global, H steps, return new weights). `evaluate(...)` and `evaluate_sites(...)` (accuracy per modality). Each site is trained and scored only on its own classes. |
 | `aggregate.py` | `pseudo_gradient`, `OuterOptimizer("avg")` = FedAvg, `OuterOptimizer("nesterov")` = DiLoCo. |
 | `guardrails.py` | Reject NaN/Inf updates and updates whose norm is >10x the median; staleness check; loss-spike rollback monitor. |
 | `serialize.py` | Weights to bytes and back (optional fp16, SHA-256), whatever transport we end up using. |
 | `checkpoint.py` | Atomic coordinator training checkpoint (global model, outer momentum, guardrail state). |
 | `schedule.py` | Seeded failure schedule (down / slow / corrupt per worker per round, plus coordinator crashes) as JSON. |
 | `simulate.py` | N workers in one process, driven by a schedule. Produces the experiment results. |
-| `baseline.py` | Plain single-machine training, the reference every result is compared to. |
-| `sweep.py` | The experiment grids (sync interval x FedAvg/DiLoCo, failure rate, stragglers, guardrails), 3 seeds each. |
-| `plot.py` | Turns sweep results into PNGs and summary tables. |
+| `baseline.py` | Plain single-machine training, the reference every result is compared to. `--site` trains one hospital alone. |
+| `sweep.py` | The experiment grids (sync interval x FedAvg/DiLoCo, failure rate, stragglers, guardrails), 3 seeds each. For medmnist6 also `isolated`: every site trained alone on the same budget. |
+| `plot.py` | Turns sweep results into PNGs and summary tables, including the per-site alone-vs-federated table. |
 | `test_ml.py` | Unit tests on a tiny synthetic dataset (no download). |
 | `update_format.py` | Standard-library-only file reader/writer and combine step for the coordinator. |
 | `worker_task.py` | What the real worker calls: task + model file -> update file. |
 | `test_interface.py` | Checks the stdlib combine matches the torch code. |
 | `INTERFACE.md` | The coordinator/worker contract (file format, task message, round closing). |
 | `status_log.py` | Live run: records the coordinator's admin status every second on the VM, prints round closes, drops and rejoins. Standard library only. |
-| `evaluate.py` | Live run: scores every saved model version on the CIFAR-10 test set and lines it up with the status log and update metadata. |
+| `evaluate.py` | Live run: scores every saved model version on the test set (per site for medmnist6) and lines it up with the status log and update metadata. |
 | `LIVE_RUN.md` | Live run procedure: settings, failure script, commands. |
 | `ML_CONTRIBUTION.md` | Full write-up of the ML side. `ml_results.html` is the visual version. |
 
 ## Quick start
 
-    python -m unittest test_ml.py                 # ~15 s
-    python baseline.py --steps 2000               # reference accuracy
-    python simulate.py --workers 4 --total-steps 2000 --local-steps 50 --fail-rate 0.1
+    python -m unittest test_ml.py                 # ~20 s, synthetic data, no download
+
+Six hospitals, one modality each:
+
+    python simulate.py --dataset medmnist6 --shard-mode site --workers 6 --total-steps 2000 --fail-rate 0.1
+    python baseline.py --dataset medmnist6 --site chest-xray --steps 2000   # one hospital alone
+    python baseline.py --dataset medmnist6 --steps 8000                     # all sites pooled
+    python sweep.py all --dataset medmnist6       # grids + isolated sites, 3 seeds -> results/medmnist6/
+    python plot.py --results results/medmnist6    # figures + results/medmnist6/sites.md
+
+The original CIFAR-10 setup:
+
+    python baseline.py --dataset cifar10 --steps 2000
+    python simulate.py --dataset cifar10 --workers 4 --total-steps 2000 --local-steps 50 --fail-rate 0.1
     python sweep.py sync --quick                  # smoke-test a grid
     python sweep.py all                           # full grids, 3 seeds (long)
     python plot.py
@@ -74,8 +93,11 @@ A slow worker is either waited for (`--slow-policy wait`) or skipped at a deadli
 GPU: the installed torch is the CPU build. For the RTX 4060, install the CUDA build
 (`pip install torch --index-url https://download.pytorch.org/whl/cu128`); `device="auto"` picks it up.
 
-## Results (full sweep, 4 workers, 2000 local steps each, 3 seeds, mean +- std test accuracy)
+## Results*
 
+<sub>*These results were measured on CIFAR-10, the benchmark the system was first built and tuned on. The MedMNIST six-site grids run with the same code (`python sweep.py all --dataset medmnist6`) and their numbers will replace these.</sub>
+
+Full sweep, 4 workers, 2000 local steps each, 3 seeds, mean +- std test accuracy.
 Run on Dec 3 2026 in the simulator (`python sweep.py all`, one process per seed on an RTX 4060
 laptop GPU, about 75 min total). `sim_time` uses the defaults `--step-time 0.05 --comm-time 1.0`,
 not a measured network yet. Result JSONs are in `results/` (not committed); charts are in `figures/`.

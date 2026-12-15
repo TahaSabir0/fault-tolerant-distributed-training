@@ -145,6 +145,10 @@ def main(argv=None):
     parser.add_argument("--round-seconds", type=int, default=45)
     parser.add_argument("--required-updates", type=int, default=2)
     parser.add_argument("--local-steps", type=int, default=50)
+    parser.add_argument("--dataset", choices=("cifar10", "medmnist6"), default="cifar10",
+                        help="medmnist6: each worker is a hospital holding MedMNIST imaging modalities")
+    parser.add_argument("--shard-mode", choices=("iid", "dirichlet", "site"), default=None,
+                        help="how training data is split; default site for medmnist6, iid for cifar10")
     parser.add_argument("--progress-timeout-seconds", type=int, default=300)
     parser.add_argument("--failure-policy", choices=FAILURE_POLICIES, default="drop",
                         help="drop: close a round without a dead worker's slice; "
@@ -164,7 +168,9 @@ def main(argv=None):
             artifacts.write("models/v0.safetensors", Path(args.initial_model).read_bytes())
         coordinator = Coordinator(
             store, local_mode=True, artifacts=artifacts,
-            ml_config={"local_steps": args.local_steps, "num_shards": args.required_updates},
+            ml_config={"local_steps": args.local_steps, "num_shards": args.required_updates,
+                       "dataset": args.dataset,
+                       "shard_mode": args.shard_mode or ("site" if args.dataset == "medmnist6" else "iid")},
             worker_base_url="http://127.0.0.1:8000", round_seconds=args.round_seconds,
             required_updates=args.required_updates,
             progress_timeout_seconds=args.progress_timeout_seconds,
@@ -187,7 +193,10 @@ def main(argv=None):
         coordinator = Coordinator(
             store, issuer, artifacts=artifacts,
             ml_config={"local_steps": int(os.getenv("LOCAL_STEPS", "50")),
-                       "num_shards": int(os.getenv("REQUIRED_UPDATES", "2"))},
+                       "num_shards": int(os.getenv("REQUIRED_UPDATES", "2")),
+                       "dataset": os.getenv("DATASET", "cifar10"),
+                       "shard_mode": os.getenv("SHARD_MODE") or
+                       ("site" if os.getenv("DATASET") == "medmnist6" else "iid")},
             worker_base_url=os.getenv("WORKER_BASE_URL", ""),
             round_seconds=int(os.getenv("ROUND_SECONDS", "45")),
             required_updates=int(os.getenv("REQUIRED_UPDATES", "2")),

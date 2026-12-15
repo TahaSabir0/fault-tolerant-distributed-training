@@ -32,9 +32,10 @@ rollback and for evaluating accuracy afterwards.
   "model_version": 11,
   "model_url": "...v11.safetensors",
   "update_url": ".../v1/update/12",
+  "dataset": "medmnist6",
   "shard_index": 0,
   "num_shards": 2,
-  "shard_mode": "iid",
+  "shard_mode": "site",
   "data_seed": 0,
   "local_steps": 50,
   "batch_size": 64,
@@ -43,8 +44,10 @@ rollback and for evaluating accuracy afterwards.
 }
 ```
 
-- Every worker downloads CIFAR-10 itself and computes its own slice from
-  `(num_shards, shard_index, shard_mode, data_seed)`, so no data is sent.
+- Every worker downloads the dataset itself and computes its own slice from
+  `(dataset, num_shards, shard_index, shard_mode, data_seed)`, so no data is sent. With
+  `"site"`, a slice is whole hospital sites (MedMNIST modalities): site g goes to slice
+  g % num_shards. `dataset` defaults to `"cifar10"` and `shard_mode` to `"iid"` when absent.
 - The coordinator keeps each worker's usual `shard_index` fixed. Under the default
   `failure_policy = "drop"`, a dead worker's slice is left out of that round and its owner trains
   it again on rejoin. Under `"reassign"`, a live worker may receive the unsubmitted slice as an

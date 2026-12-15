@@ -11,13 +11,13 @@ import numpy as np
 import torch
 
 from aggregate import OuterOptimizer, pseudo_gradient, weighted_mean
-from data import shard_indices, synthetic_dataset
+from data import make_shards, shard_indices, synthetic_dataset, synthetic_sites
 from guardrails import LossSpikeMonitor, UpdateScreen, is_stale
 from model import build_model
 from schedule import FailureSchedule, make_schedule
 from serialize import bytes_to_state, digest, state_to_bytes
 from simulate import SimConfig, run
-from train import clone_state, evaluate, local_train
+from train import clone_state, evaluate, evaluate_sites, local_train, restrict
 
 
 def small_state(value):
@@ -171,6 +171,55 @@ class TrainingTests(unittest.TestCase):
                           self.train, self.test, log=lambda *_: None)
         self.assertEqual(crashed["totals"]["coordinator_restarts"], 2)
         self.assertEqual(plain["final_test_loss"], crashed["final_test_loss"])
+
+
+class SiteTests(unittest.TestCase):
+    """The multi-site (hospital) setup, on a tiny synthetic 3-site dataset."""
+
+    def setUp(self):
+        self.train = synthetic_sites(600, seed=0)
+        self.test = synthetic_sites(300, seed=1)
+
+    def test_site_shards_hold_whole_sites(self):
+        shards = make_shards(self.train, 3, mode="site")
+        for site, shard in enumerate(shards):
+            self.assertTrue((self.train.groups[shard] == site).all())
+        self.assertEqual(sum(len(s) for s in shards), len(self.train))
+        two = make_shards(self.train, 2, mode="site")        # sites 0 and 2 share a worker
+        self.assertEqual(set(self.train.groups[two[0]].tolist()), {0, 2})
+        with self.assertRaises(ValueError):
+            make_shards(self.train, 4, mode="site")
+        with self.assertRaises(ValueError):
+            shard_indices(self.train.labels.numpy(), 2, mode="site")
+
+    def test_subset_and_site_keep_site_information(self):
+        one = self.train.site("site1")
+        self.assertTrue((one.groups == 1).all())
+        self.assertIs(one.class_mask, self.train.class_mask)
+        self.assertFalse(one.hflip)
+
+    def test_site_never_predicts_another_sites_classes(self):
+        model = build_model(0, self.train.num_classes)
+        state = clone_state(model.state_dict())
+        idx = torch.arange(32)
+        logits = restrict(model(torch.zeros(32, 3, 32, 32)), self.train.label_mask(idx))
+        predicted_site = logits.argmax(1) // 2
+        self.assertTrue((predicted_site == self.train.groups[idx]).all())
+        # A site's update leaves the output rows of the other sites' classes untouched.
+        result = local_train(model, state, self.train.site(0), 5, torch.Generator().manual_seed(0))
+        rows = result.state["classifier.3.weight"] - state["classifier.3.weight"]
+        self.assertGreater(rows[:2].abs().sum().item(), 0)
+        self.assertEqual(rows[2:].abs().sum().item(), 0)
+
+    def test_simulation_reports_per_site_accuracy(self):
+        cfg = SimConfig(workers=3, shard_mode="site", total_steps=60, local_steps=10, batch_size=32,
+                        eval_limit=None, device="cpu", fail_rate=0.2, seed=1)
+        result = run(cfg, self.train, self.test, log=lambda *_: None)
+        sites = result["final_site_acc"]
+        self.assertEqual(set(sites), {"site0", "site1", "site2", "site_mean"})
+        self.assertGreater(sites["site_mean"], 0.5)          # chance is 0.5 within a 2-class site
+        model = build_model(0, self.train.num_classes)
+        self.assertIsNone(evaluate_sites(model, clone_state(model.state_dict()), synthetic_dataset(64)))
 
 
 if __name__ == "__main__":

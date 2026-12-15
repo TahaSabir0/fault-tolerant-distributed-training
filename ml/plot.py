@@ -1,4 +1,7 @@
-"""Plot sweep results: python plot.py [--results results]  ->  results/*.png"""
+"""Plot sweep results: python plot.py [--results results]  ->  results/*.png
+
+For the medical runs: python plot.py --results results/medmnist6  (adds the per-site table).
+"""
 
 import argparse
 import json
@@ -87,6 +90,30 @@ def main():
             for label, accs in sorted(groups.items()):
                 m, s = mean_std(accs)
                 print(f"  {label:40s} {m:.4f} +- {s:.4f}  (n={len(accs)})")
+    site_table(root)
+
+
+def site_table(root):
+    """Per-site accuracy: training alone vs. federated (no failures, and the worst failure rate)."""
+    alone = defaultdict(list)
+    for run in load(root / "isolated"):
+        alone[run["config"]["site"]].append(run["final_test_acc"])
+    fed = defaultdict(lambda: defaultdict(list))
+    for run in load(root / "failures"):
+        for site, acc in (run.get("final_site_acc") or {}).items():
+            fed[run["config"]["fail_rate"]][site].append(acc)
+    if not alone or not fed:
+        return
+    rates = [min(fed), max(fed)]
+    lines = ["| site | alone | " + " | ".join(f"federated, {r:.0%} failures" for r in rates) + " |",
+             "| --- | --- |" + " --- |" * len(rates)]
+    for site in sorted(alone):
+        cells = [f"{mean_std(alone[site])[0]:.3f}"]
+        cells += [f"{mean_std(fed[r][site])[0]:.3f}" if fed[r].get(site) else "" for r in rates]
+        lines.append(f"| {site} | " + " | ".join(cells) + " |")
+    table = "\n".join(lines)
+    (root / "sites.md").write_text(table + "\n")
+    print("\nper-site accuracy (mean over seeds):\n" + table + f"\nwrote {root / 'sites.md'}")
 
 
 def run_label(run):

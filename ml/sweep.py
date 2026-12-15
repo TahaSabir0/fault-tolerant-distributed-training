@@ -4,7 +4,13 @@
     python sweep.py failures     # accuracy vs worker failure rate
     python sweep.py stragglers   # wait for slow workers vs skip them
     python sweep.py guardrails   # corrupt updates with screening/rollback on vs off
+    python sweep.py isolated     # medmnist6 only: each hospital trains alone on its own modality
     python sweep.py all
+
+--dataset medmnist6 runs the grids with one hospital (modality) per worker: six workers,
+site sharding, per-site accuracy in every result. Its results go in results/medmnist6/.
+The isolated grid gives each site the same per-worker step budget alone, so comparing a
+site's federated accuracy with its isolated accuracy shows what collaboration is worth to it.
 
 Add --quick for a short smoke-test version of any grid.
 """
@@ -13,7 +19,8 @@ import argparse
 import json
 from pathlib import Path
 
-from data import load_cifar10
+import baseline
+from data import DATASETS, load_dataset
 from simulate import SimConfig, run
 
 SEEDS = [0, 1, 2]
@@ -41,10 +48,28 @@ def grid(name):
         raise SystemExit(f"unknown grid {name!r}")
 
 
+def isolated(train_set, test_set, steps, seeds, folder):
+    """Each site trains alone for `steps` steps (one worker's budget) and is scored on its own test set."""
+    for site in train_set.group_names:
+        for seed in seeds:
+            out = folder / f"{site}_seed{seed}.json"
+            if out.exists():
+                print(f"skip {out} (done)")
+                continue
+            print(f"=== isolated: {site} seed {seed} ({steps} steps)")
+            result = baseline.run(train_set.site(site), test_set.site(site), steps, seed=seed,
+                                  eval_every=steps, log=lambda *_: None)
+            result["config"].update(dataset="medmnist6", site=site)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(result))
+            print(f"    acc {result['final_test_acc']:.4f}  real {result['real_seconds']:.0f}s")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("grid", choices=["sync", "failures", "stragglers", "guardrails", "all"])
-    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("grid", choices=["sync", "failures", "stragglers", "guardrails", "isolated", "all"])
+    parser.add_argument("--dataset", choices=DATASETS, default="cifar10")
+    parser.add_argument("--workers", type=int, default=None, help="default: 6 for medmnist6, 4 for cifar10")
     parser.add_argument("--total-steps", type=int, default=2000)
     parser.add_argument("--seeds", type=int, nargs="*", default=SEEDS)
     parser.add_argument("--quick", action="store_true", help="tiny budget, one seed")
@@ -53,19 +78,30 @@ def main():
     args = parser.parse_args()
     if args.quick:
         args.total_steps, args.seeds = 200, [0]
+    medical = args.dataset == "medmnist6"
+    if args.grid == "isolated" and not medical:
+        raise SystemExit("the isolated grid needs --dataset medmnist6")
+    workers = args.workers or (6 if medical else 4)
+    results = Path(args.results) / ("medmnist6" if medical else "")
+    fixed = {"dataset": args.dataset, **({"shard_mode": "site"} if medical else {})}
 
     names = ["sync", "failures", "stragglers", "guardrails"] if args.grid == "all" else [args.grid]
-    train_set, test_set = load_cifar10(args.data)
+    if medical and args.grid == "all":
+        names.append("isolated")
+    train_set, test_set = load_dataset(args.dataset, args.data)
+    if "isolated" in names:
+        names.remove("isolated")
+        isolated(train_set, test_set, args.total_steps, args.seeds, results / "isolated")
     for name in names:
         for label, overrides in grid(name):
             for seed in args.seeds:
                 local_steps = min(overrides.get("local_steps", 50), args.total_steps)
-                out = Path(args.results) / name / f"{label}_seed{seed}.json"
+                out = results / name / f"{label}_seed{seed}.json"
                 if out.exists():
                     print(f"skip {out} (done)")
                     continue
-                cfg = SimConfig(workers=args.workers, total_steps=args.total_steps, seed=seed,
-                                **{**overrides, "local_steps": local_steps})
+                cfg = SimConfig(workers=workers, total_steps=args.total_steps, seed=seed,
+                                **{**fixed, **overrides, "local_steps": local_steps})
                 print(f"=== {name}: {label} seed {seed} ({cfg.rounds} rounds)")
                 result = run(cfg, train_set, test_set, log=lambda *_: None)
                 out.parent.mkdir(parents=True, exist_ok=True)

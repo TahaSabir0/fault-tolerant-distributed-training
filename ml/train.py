@@ -8,6 +8,17 @@ from torch import nn
 from data import batch_stream, to_float
 
 
+def restrict(logits, mask):
+    """Keep only the classes each image's site can predict (mask from Dataset.label_mask).
+
+    With site-owned label ranges this makes the shared output layer behave like separate
+    per-site heads: a site's loss and predictions never involve another site's classes.
+    """
+    if mask is None:
+        return logits
+    return logits.masked_fill(~mask.to(logits.device), torch.finfo(logits.dtype).min)
+
+
 def pick_device(preference="auto"):
     if preference != "auto":
         return torch.device(preference)
@@ -52,10 +63,10 @@ def local_train(model, global_state, dataset, steps, generator, batch_size=64,
     batches = batch_stream(dataset, min(batch_size, len(dataset)), generator, train=True)
     total, last = 0.0, float("nan")
     for step in range(steps):
-        x, y = next(batches)
+        x, y, mask = next(batches)
         x, y = x.to(device), y.to(device)
         opt.zero_grad(set_to_none=True)
-        loss = loss_fn(model(x), y)
+        loss = loss_fn(restrict(model(x), mask), y)
         loss.backward()
         if max_grad_norm is not None:
             nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
@@ -76,18 +87,40 @@ def local_train(model, global_state, dataset, steps, generator, batch_size=64,
 
 
 @torch.no_grad()
-def evaluate(model, state, dataset, device="cpu", batch_size=1000, limit=None):
-    """Return (mean loss, accuracy). `limit` evaluates only the first N examples, for speed."""
+def _score(model, state, dataset, device, batch_size, limit):
+    """Summed loss, plus per-image correctness (bool, on CPU) for the first `limit` images."""
     model.load_state_dict(state)
     model.to(device).eval()
     n = len(dataset) if limit is None else min(limit, len(dataset))
-    loss_sum, correct = 0.0, 0
+    loss_sum, correct = 0.0, []
     loss_fn = nn.CrossEntropyLoss(reduction="sum")
     for start in range(0, n, batch_size):
-        end = min(start + batch_size, n)
-        x = to_float(dataset.images[start:end]).to(device)
-        y = dataset.labels[start:end].to(device)
-        logits = model(x)
+        idx = torch.arange(start, min(start + batch_size, n))
+        x = to_float(dataset.images[idx], dataset.mean, dataset.std).to(device)
+        y = dataset.labels[idx].to(device)
+        logits = restrict(model(x), dataset.label_mask(idx))
         loss_sum += loss_fn(logits, y).item()
-        correct += (logits.argmax(1) == y).sum().item()
-    return loss_sum / n, correct / n
+        correct.append((logits.argmax(1) == y).cpu())
+    return loss_sum, torch.cat(correct), n
+
+
+def evaluate(model, state, dataset, device="cpu", batch_size=1000, limit=None):
+    """Return (mean loss, accuracy). `limit` evaluates only the first N examples, for speed."""
+    loss_sum, correct, n = _score(model, state, dataset, device, batch_size, limit)
+    return loss_sum / n, correct.sum().item() / n
+
+
+def evaluate_sites(model, state, dataset, device="cpu", batch_size=1000, limit=None):
+    """Accuracy on each site's test images, plus their unweighted mean ("site_mean").
+
+    Returns None for single-site data. Each site is scored only on its own classes, as a
+    hospital that knows its own modality would use the model.
+    """
+    if dataset.groups is None:
+        return None
+    _, correct, n = _score(model, state, dataset, device, batch_size, limit)
+    groups = dataset.groups[:n]
+    sites = {name: correct[groups == site].float().mean().item()
+             for site, name in enumerate(dataset.group_names) if (groups == site).any()}
+    sites["site_mean"] = sum(sites.values()) / len(sites)
+    return sites

@@ -4,8 +4,13 @@ Two fair comparisons against an N-worker run with T local steps each:
   --steps T      same number of sequential steps (same wall-clock budget)
   --steps N*T    same total compute (same number of examples processed)
 
-Example:
-    python baseline.py --steps 8000 --out results/baseline_8000.json
+With --site, one hospital trains alone on its own modality and is scored on its own
+test images: the no-collaboration reference for the multi-site runs.
+
+Examples:
+    python baseline.py --dataset medmnist6 --steps 8000                     # all sites pooled
+    python baseline.py --dataset medmnist6 --site chest-xray --steps 2000   # one site alone
+    python baseline.py --dataset cifar10 --steps 8000 --out results/baseline_8000.json
 """
 
 import argparse
@@ -15,15 +20,15 @@ from pathlib import Path
 
 import torch
 
-from data import load_cifar10
+from data import DATASETS, load_dataset
 from model import build_model, count_parameters
-from train import clone_state, evaluate, local_train, pick_device
+from train import clone_state, evaluate, evaluate_sites, local_train, pick_device
 
 
 def run(train_set, test_set, steps=8000, batch_size=64, optimizer="adamw", lr=1e-3,
         seed=0, eval_every=500, device="auto", log=print):
     device = pick_device(device)
-    model = build_model(seed)
+    model = build_model(seed, train_set.num_classes)
     log(f"SmallCNN with {count_parameters(model):,} parameters on {device}")
     state = clone_state(model.state_dict())
     generator = torch.Generator().manual_seed(seed)
@@ -39,11 +44,14 @@ def run(train_set, test_set, steps=8000, batch_size=64, optimizer="adamw", lr=1e
         log(f"step {done}/{steps}  train_loss {result.mean_loss:.3f}  test_acc {acc:.3f}")
     return {"config": {"steps": steps, "batch_size": batch_size, "optimizer": optimizer, "lr": lr, "seed": seed},
             "final_test_loss": history[-1]["test_loss"], "final_test_acc": history[-1]["test_acc"],
+            "final_site_acc": evaluate_sites(model, state, test_set, device),
             "real_seconds": time.time() - started, "history": history}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dataset", choices=DATASETS, default="cifar10")
+    parser.add_argument("--site", help="train and test on this site only (medmnist6), e.g. chest-xray")
     parser.add_argument("--steps", type=int, default=8000)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--optimizer", default="adamw")
@@ -54,9 +62,12 @@ def main():
     parser.add_argument("--data", default="data")
     parser.add_argument("--out", default=None)
     args = parser.parse_args()
-    train_set, test_set = load_cifar10(args.data)
+    train_set, test_set = load_dataset(args.dataset, args.data)
+    if args.site:
+        train_set, test_set = train_set.site(args.site), test_set.site(args.site)
     result = run(train_set, test_set, args.steps, args.batch_size, args.optimizer, args.lr,
                  args.seed, args.eval_every, args.device)
+    result["config"].update(dataset=args.dataset, site=args.site)
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(json.dumps(result, indent=1))

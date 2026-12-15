@@ -257,7 +257,7 @@ def main():
             command.add_argument("--weight", type=int, default=1)
             command.add_argument("--ml", action="store_true", help="Train using ml/worker_task.py")
             command.add_argument("--ml-dir", default="ml", help="Directory containing worker_task.py")
-            command.add_argument("--data-root", default="ml/data", help="CIFAR-10 cache directory")
+            command.add_argument("--data-root", default="ml/data", help="Dataset cache directory (MedMNIST or CIFAR-10)")
     args = parser.parse_args()
     # Enforce cloud credentials only for the commands that actually use mTLS.
     if args.command != "run" or not args.local:

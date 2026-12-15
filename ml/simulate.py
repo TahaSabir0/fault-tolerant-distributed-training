@@ -1,6 +1,7 @@
 """Single-process simulation of fault-tolerant distributed training.
 
-N simulated workers each own a data shard. Every round, the live workers start
+N simulated workers each own a data shard. In the medical setup (--dataset medmnist6
+--shard-mode site --workers 6) each worker is a hospital holding one imaging modality. Every round, the live workers start
 from the current global model, train H local steps, and send a pseudo-gradient.
 The coordinator screens the updates, applies the outer optimizer, evaluates,
 and checkpoints. A seeded FailureSchedule decides who is down, slow, or
@@ -14,8 +15,9 @@ Simulated wall-clock time: each local step costs `step_time` seconds (times
 slow_policy="wait" the round lasts as long as its slowest worker; with
 "skip" the coordinator closes the round at a deadline and drops the straggler.
 
-Example:
-    python simulate.py --workers 4 --total-steps 2000 --local-steps 50 --fail-rate 0.1 --out results/demo.json
+Examples:
+    python simulate.py --dataset medmnist6 --shard-mode site --workers 6 --total-steps 2000 --fail-rate 0.1
+    python simulate.py --dataset cifar10 --workers 4 --total-steps 2000 --local-steps 50 --fail-rate 0.1
 """
 
 import argparse
@@ -28,15 +30,16 @@ import torch
 
 from aggregate import OuterOptimizer, pseudo_gradient
 from checkpoint import load_checkpoint, save_checkpoint
-from data import load_cifar10, shard_indices
+from data import load_dataset, make_shards
 from guardrails import LossSpikeMonitor, UpdateScreen
 from model import build_model
 from schedule import make_schedule
-from train import clone_state, evaluate, local_train, pick_device
+from train import clone_state, evaluate, evaluate_sites, local_train, pick_device
 
 
 @dataclass
 class SimConfig:
+    dataset: str = "cifar10"         # "medmnist6" (six hospital sites) or "cifar10"
     workers: int = 4
     total_steps: int = 2000          # local steps per worker over the whole run (fixed compute budget)
     local_steps: int = 50            # H: local steps between syncs
@@ -46,7 +49,7 @@ class SimConfig:
     outer: str = "nesterov"          # "avg" (FedAvg) or "nesterov" (DiLoCo)
     outer_lr: float | None = None
     outer_momentum: float | None = None
-    shard_mode: str = "iid"
+    shard_mode: str = "iid"          # "iid", "dirichlet", or "site" (one hospital per worker)
     dirichlet_alpha: float = 0.5
     seed: int = 0
     # failures (per worker, per round probabilities)
@@ -132,10 +135,10 @@ class Coordinator:
 
 def run(cfg, train_set, test_set, log=print):
     device = pick_device(cfg.device)
-    model = build_model(cfg.seed)
+    model = build_model(cfg.seed, train_set.num_classes)
     initial = clone_state(model.state_dict())
     shards = [train_set.subset(idx) for idx in
-              shard_indices(train_set.labels.numpy(), cfg.workers, cfg.seed, cfg.shard_mode, cfg.dirichlet_alpha)]
+              make_shards(train_set, cfg.workers, cfg.seed, cfg.shard_mode, cfg.dirichlet_alpha)]
     schedule = make_schedule(cfg.workers, cfg.rounds, cfg.seed, cfg.fail_rate, cfg.down_rounds,
                              cfg.slow_rate, cfg.slowdown, cfg.corrupt_rate, cfg.coordinator_crashes)
     checkpoint_path = cfg.checkpoint_path
@@ -225,11 +228,15 @@ def run(cfg, train_set, test_set, log=print):
                 f"test_acc {row['test_acc']:.3f}  test_loss {row['test_loss']:.3f}  sim_t {sim_time:.0f}s")
 
     final_loss, final_acc = evaluate(model, coord.global_state, test_set, device)
+    site_acc = evaluate_sites(model, coord.global_state, test_set, device)
+    if site_acc:
+        log("per-site test acc  " + "  ".join(f"{k} {v:.3f}" for k, v in site_acc.items()))
     return {
         "config": asdict(cfg),
         "rounds": cfg.rounds,
         "final_test_loss": final_loss,
         "final_test_acc": final_acc,
+        "final_site_acc": site_acc,
         "sim_time": sim_time,
         "real_seconds": time.time() - started,
         "schedule": schedule.summary(),
@@ -261,7 +268,7 @@ def main():
     args = vars(parse_args())
     data_root, out = args.pop("data"), args.pop("out")
     cfg = SimConfig(**args)
-    train_set, test_set = load_cifar10(data_root)
+    train_set, test_set = load_dataset(cfg.dataset, data_root)
     result = run(cfg, train_set, test_set)
     print(f"final test acc {result['final_test_acc']:.4f}  totals {result['totals']}")
     if out:
