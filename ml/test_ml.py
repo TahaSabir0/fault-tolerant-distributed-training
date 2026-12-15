@@ -211,6 +211,17 @@ class SiteTests(unittest.TestCase):
         self.assertGreater(rows[:2].abs().sum().item(), 0)
         self.assertEqual(rows[2:].abs().sum().item(), 0)
 
+    def test_a_sites_head_rows_are_not_diluted_by_other_sites(self):
+        rows = self.train.num_classes
+        global_state = {"classifier.3.bias": torch.zeros(rows), "w": torch.zeros(2)}
+        deltas = [{"classifier.3.bias": torch.where(self.train.class_mask[s], 1.0, 0.0), "w": torch.ones(2)}
+                  for s in range(3)]
+        new = OuterOptimizer("avg").step(global_state, deltas, [1, 1, 1], list(self.train.class_mask))
+        torch.testing.assert_close(new["classifier.3.bias"], -torch.ones(rows))   # full step, not 1/3
+        torch.testing.assert_close(new["w"], -torch.ones(2))                      # shared weights: plain mean
+        diluted = OuterOptimizer("avg").step(global_state, deltas, [1, 1, 1])
+        torch.testing.assert_close(diluted["classifier.3.bias"], -torch.ones(rows) / 3)
+
     def test_simulation_reports_per_site_accuracy(self):
         cfg = SimConfig(workers=3, shard_mode="site", total_steps=60, local_steps=10, batch_size=32,
                         eval_limit=None, device="cpu", fail_rate=0.2, seed=1)

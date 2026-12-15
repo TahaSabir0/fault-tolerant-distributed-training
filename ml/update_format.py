@@ -79,6 +79,34 @@ def write_file(tensors, metadata=None):
 # ---------- checks ----------
 
 REQUIRED_METADATA = ("worker_id", "round_id", "base_version", "num_samples")
+# SmallCNN output layer: one row per class. In multi-site runs a worker trains only the rows
+# of its own sites' classes and lists them in the "owned_classes" metadata, e.g. "0-8,24-27".
+HEAD_PARAMS = ("classifier.3.weight", "classifier.3.bias")
+
+
+def format_classes(indices):
+    """Sorted class indices -> compact ranges, e.g. [0, 1, 2, 5] -> "0-2,5"."""
+    parts, indices = [], sorted(indices)
+    start = prev = None
+    for i in indices + [None]:
+        if start is not None and i == prev + 1:
+            prev = i
+            continue
+        if start is not None:
+            parts.append(str(start) if start == prev else f"{start}-{prev}")
+        start = prev = i
+    return ",".join(parts)
+
+
+def parse_classes(text):
+    """Inverse of format_classes. None or "" (no metadata) means the update owns every row."""
+    if not text:
+        return None
+    owned = set()
+    for part in text.split(","):
+        low, _, high = part.partition("-")
+        owned.update(range(int(low), int(high or low) + 1))
+    return owned
 
 
 def check_update(tensors, metadata, model, current_version):
@@ -92,6 +120,10 @@ def check_update(tensors, metadata, model, current_version):
         return "num_samples must be positive"
     if set(tensors) != set(model):
         return "tensor names do not match the model"
+    owned = parse_classes(metadata.get("owned_classes"))
+    head = next((name for name in HEAD_PARAMS if name in model), None)
+    if owned is not None and (head is None or min(owned) < 0 or max(owned) >= model[head][0][0]):
+        return "owned_classes outside the output layer"
     for name, (shape, values) in tensors.items():
         if shape != model[name][0]:
             return f"shape mismatch for {name}"
@@ -127,7 +159,9 @@ def combine(model, updates, momentum_buffer=None, outer="nesterov", lr=None, mom
     """Apply accepted updates to the global model.
 
     model:    {name: (shape, array('f'))} current global weights
-    updates:  list of (tensors, num_samples); tensors are pseudo-gradients (base - local)
+    updates:  list of (tensors, num_samples) or (tensors, num_samples, owned_classes);
+              tensors are pseudo-gradients (base - local). owned_classes (a set, or None for
+              all) limits which output-layer rows the update is averaged into.
     momentum_buffer: same structure as model, or None on the first round
     outer:    "nesterov" (DiLoCo: lr 0.7, momentum 0.9) or "avg" (FedAvg: lr 1, no momentum)
     Returns (new_model, new_momentum_buffer). Matches aggregate.OuterOptimizer exactly.
@@ -136,14 +170,27 @@ def combine(model, updates, momentum_buffer=None, outer="nesterov", lr=None, mom
         raise ValueError("no updates to combine")
     lr = lr if lr is not None else (0.7 if outer == "nesterov" else 1.0)
     momentum = momentum if momentum is not None else (0.9 if outer == "nesterov" else 0.0)
-    total = float(sum(n for _, n in updates))
+    updates = [(u[0], u[1], u[2] if len(u) > 2 else None) for u in updates]
+    total = float(sum(n for _, n, _ in updates))
+    any_owned = any(owned is not None for _, _, owned in updates)
     new_model, new_buffer = {}, {}
     for name, (shape, weights) in model.items():
         mean = array("f", bytes(4 * len(weights)))
-        for tensors, n in updates:
-            scale = n / total
-            delta = tensors[name][1]
-            mean = array("f", (m + scale * d for m, d in zip(mean, delta)))
+        if any_owned and name in HEAD_PARAMS:
+            # Average each class row only over the updates that own it.
+            rows = shape[0]
+            width = len(weights) // rows
+            row_total = [sum(n for _, n, owned in updates if owned is None or r in owned) for r in range(rows)]
+            for tensors, n, owned in updates:
+                scales = [n / row_total[r] if row_total[r] and (owned is None or r in owned) else 0.0
+                          for r in range(rows)]
+                delta = tensors[name][1]
+                mean = array("f", (m + scales[i // width] * d for i, (m, d) in enumerate(zip(mean, delta))))
+        else:
+            for tensors, n, _ in updates:
+                scale = n / total
+                delta = tensors[name][1]
+                mean = array("f", (m + scale * d for m, d in zip(mean, delta)))
         if momentum:
             old = momentum_buffer[name][1] if momentum_buffer else array("f", bytes(4 * len(weights)))
             buf = array("f", (momentum * b + g for b, g in zip(old, mean)))

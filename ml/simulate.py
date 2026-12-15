@@ -139,6 +139,9 @@ def run(cfg, train_set, test_set, log=print):
     initial = clone_state(model.state_dict())
     shards = [train_set.subset(idx) for idx in
               make_shards(train_set, cfg.workers, cfg.seed, cfg.shard_mode, cfg.dirichlet_alpha)]
+    # Output classes each worker trains (multi-site data only); their head rows average among owners.
+    owned = [shard.class_mask[shard.groups.unique()].any(0) if shard.class_mask is not None else None
+             for shard in shards]
     schedule = make_schedule(cfg.workers, cfg.rounds, cfg.seed, cfg.fail_rate, cfg.down_rounds,
                              cfg.slow_rate, cfg.slowdown, cfg.corrupt_rate, cfg.coordinator_crashes)
     checkpoint_path = cfg.checkpoint_path
@@ -199,7 +202,8 @@ def run(cfg, train_set, test_set, log=print):
         chosen = [(w, d) for w, d in updates if w in accepted]
         if chosen:
             coord.global_state = coord.outer.step(coord.global_state, [d for _, d in chosen],
-                                                  [weights[w] for w, _ in chosen])
+                                                  [weights[w] for w, _ in chosen],
+                                                  [owned[w] for w, _ in chosen])
             coord.model_version += 1
         else:
             totals["empty_rounds"] += 1

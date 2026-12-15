@@ -7,21 +7,41 @@ OuterOptimizer("avg")      lr=1, no momentum: new global = weighted mean of loca
                            models. This is FedAvg / local SGD.
 OuterOptimizer("nesterov") DiLoCo: SGD with Nesterov momentum on the averaged
                            pseudo-gradient (paper defaults lr=0.7, momentum=0.9).
+
+Multi-site runs: each site trains only its own rows of the output layer (its classes), so
+the other sites' updates are exactly zero there. Averaging those zeros in would shrink each
+site's head update by its share of the round. Instead, every output row is averaged only
+over the updates that own it (`owned`: one bool mask over classes per update, or None for
+an update that owns every row). All other weights are averaged as usual.
 """
 
 import torch
+
+HEAD_PARAMS = ("classifier.3.weight", "classifier.3.bias")   # SmallCNN output layer, one row per class
 
 
 def pseudo_gradient(global_state, local_state):
     return {k: global_state[k] - local_state[k] for k in global_state}
 
 
-def weighted_mean(deltas, weights):
+def weighted_mean(deltas, weights, owned=None):
     if not deltas:
         raise ValueError("no updates to combine")
     total = float(sum(weights))
     keys = deltas[0].keys()
-    return {k: sum(d[k] * (w / total) for d, w in zip(deltas, weights)) for k in keys}
+    mean = {k: sum(d[k] * (w / total) for d, w in zip(deltas, weights)) for k in keys}
+    if owned is None or all(o is None for o in owned):
+        return mean
+    for k in HEAD_PARAMS:
+        if k not in mean:
+            continue
+        rows = mean[k].shape[0]
+        masks = [torch.ones(rows, dtype=torch.bool) if o is None else o.bool() for o in owned]
+        row_total = sum(w * m.double() for w, m in zip(weights, masks))
+        shape = (rows,) + (1,) * (mean[k].dim() - 1)
+        mean[k] = sum(d[k] * torch.where(row_total > 0, w * m.double() / row_total.clamp(min=1e-12), 0.0)
+                      .to(d[k].dtype).view(shape) for d, w, m in zip(deltas, weights, masks))
+    return mean
 
 
 class OuterOptimizer:
@@ -33,9 +53,12 @@ class OuterOptimizer:
         self.momentum = momentum if momentum is not None else (0.0 if kind == "avg" else 0.9)
         self.buffer = None
 
-    def step(self, global_state, deltas, weights):
-        """Return the new global state. Does not modify `global_state`."""
-        g = weighted_mean(deltas, weights)
+    def step(self, global_state, deltas, weights, owned=None):
+        """Return the new global state. Does not modify `global_state`.
+
+        `owned`: optional per-update bool masks over output classes (see module docstring).
+        """
+        g = weighted_mean(deltas, weights, owned)
         if self.momentum == 0.0:
             update = g
         else:

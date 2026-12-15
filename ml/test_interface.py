@@ -71,6 +71,30 @@ class CombineTests(unittest.TestCase):
             for k, v in to_torch(flat).items():
                 torch.testing.assert_close(v, torch_state[k], atol=1e-5, rtol=1e-4)
 
+    def test_owned_rows_match_torch(self):
+        # Three updates owning output classes {0-3}, {4-6}, and all rows.
+        rows = self.global_state["classifier.3.bias"].shape[0]
+        owned_sets = [set(range(0, 4)), set(range(4, 7)), None]
+        masks = [None if o is None else torch.tensor([r in o for r in range(rows)]) for o in owned_sets]
+        for outer in ("avg", "nesterov"):
+            ref = OuterOptimizer(outer)
+            torch_state = ref.step(self.global_state, self.deltas, self.samples, masks)
+            flat, _ = uf.combine(to_flat(self.global_state),
+                                 [(to_flat(d), n, o) for d, n, o in zip(self.deltas, self.samples, owned_sets)],
+                                 None, outer)
+            for k, v in to_torch(flat).items():
+                torch.testing.assert_close(v, torch_state[k], atol=1e-5, rtol=1e-4)
+
+    def test_class_ranges_roundtrip_and_check(self):
+        self.assertEqual(uf.format_classes([0, 1, 2, 5, 7, 8]), "0-2,5,7-8")
+        self.assertEqual(uf.parse_classes("0-2,5,7-8"), {0, 1, 2, 5, 7, 8})
+        self.assertIsNone(uf.parse_classes(None))
+        model = to_flat(self.global_state)
+        meta = {"worker_id": "a", "round_id": "1", "base_version": "0", "num_samples": "8"}
+        update = to_flat(self.deltas[0])
+        self.assertIsNone(uf.check_update(update, {**meta, "owned_classes": "0-9"}, model, 0))
+        self.assertIn("owned_classes", uf.check_update(update, {**meta, "owned_classes": "3-10"}, model, 0))
+
     def test_check_update(self):
         model = to_flat(self.global_state)
         delta = to_flat(self.deltas[0])

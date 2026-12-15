@@ -123,7 +123,8 @@ class Coordinator:
                     rejected[update_key] = reason
                 else:
                     norms[update_key] = uf.norm(tensors)
-                    accepted.append((update_key, tensors, int(metadata["num_samples"])))
+                    accepted.append((update_key, tensors, int(metadata["num_samples"]),
+                                     uf.parse_classes(metadata.get("owned_classes"))))
             except (ValueError, KeyError, TypeError, OverflowError) as exc:
                 rejected[update_key] = f"invalid update: {exc}"
         rejected.update(uf.screen_norms(norms, state["recent_accepted_norms"]))
@@ -134,7 +135,7 @@ class Coordinator:
                         if state["momentum_path"] else None)
             outer = "avg" if self.ml_config["local_steps"] == 1 else "nesterov"
             new_model, new_momentum = uf.combine(
-                model, [(tensors, samples) for _, tensors, samples in accepted],
+                model, [(tensors, samples, owned) for _, tensors, samples, owned in accepted],
                 momentum, outer=outer,
             )
             next_version = version + 1
@@ -147,7 +148,7 @@ class Coordinator:
             state["model_version"] = next_version
             state["momentum_path"] = momentum_path
             state["recent_accepted_norms"] = (
-                state["recent_accepted_norms"] + [norms[key] for key, _, _ in accepted]
+                state["recent_accepted_norms"] + [norms[key] for key, *_ in accepted]
             )[-50:]
         state["last_rejected"] = rejected
         state["last_round_dropped"] = [

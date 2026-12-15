@@ -24,6 +24,7 @@ from aggregate import pseudo_gradient
 from data import DATASETS, NUM_CLASSES, load_dataset, make_shards
 from model import build_model, num_classes_of
 from train import local_train, pick_device
+from update_format import format_classes
 
 TASK_DEFAULTS = {
     "dataset": "cifar10",
@@ -101,6 +102,10 @@ class WorkerTrainer:
             "final_loss": round(result.final_loss, 6),
             "train_seconds": round(time.time() - started, 3),
         }
+        if shard.class_mask is not None:
+            # Multi-site: the coordinator averages each output row only over the sites that own it.
+            mask = shard.class_mask[shard.groups.unique()].any(0)
+            info["owned_classes"] = format_classes(torch.nonzero(mask).view(-1).tolist())
         return st_save(delta, metadata={k: str(v) for k, v in info.items()}), info
 
 
