@@ -105,7 +105,7 @@ def site_table(root):
     if not alone or not fed:
         return
     rates = [min(fed), max(fed)]
-    lines = ["| site | alone | " + " | ".join(f"federated, {r:.0%} failures" for r in rates) + " |",
+    lines = ["| site | alone | " + " | ".join(f"federated (DiLoCo H=50), {r:.0%} failures" for r in rates) + " |",
              "| --- | --- |" + " --- |" * len(rates)]
     for site in sorted(alone):
         cells = [f"{mean_std(alone[site])[0]:.3f}"]
@@ -119,7 +119,8 @@ def site_table(root):
 def run_label(run):
     c = run["config"]
     return (f"H={c['local_steps']} outer={c['outer']} slow={c['slow_rate']}/{c['slow_policy']} "
-            f"corrupt={c['corrupt_rate']} guard={c['screen_updates']}")
+            f"corrupt={c['corrupt_rate']}/{c.get('corrupt_kind', 'mixed')} "
+            f"screen={c['screen_updates']} rollback={c['rollback']}")
 
 
 if __name__ == "__main__":

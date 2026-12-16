@@ -120,7 +120,9 @@ Waiting keeps accuracy unchanged but makes rounds 2-3x longer in simulated time 
 slow rate and 3.2 at 30%.
 
 **Guardrails** (5% of updates corrupted): screening and rollback on 0.734 +- 0.015, off
-0.162 +- 0.000. All three seeds collapse without screening.
+0.162 +- 0.000. All three seeds collapse without screening. With scaled updates only (no NaN):
+screening on 0.738 +- 0.013, rollback alone 0.688 +- 0.044 (11-17 rollbacks per run), neither
+0.216 +- 0.040.
 
 **Alone vs. together** (`results/medmnist6/sites.md` has the same comparison from `plot.py`).
 "Alone" trains one model per site for the same 2,000 steps and scores it on that site's test set.

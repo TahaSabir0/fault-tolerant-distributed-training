@@ -88,7 +88,8 @@ by_fail = defaultdict(list)
 for r in runs("failures"):
     by_fail[round(r["config"]["fail_rate"] * 100)].append(r)
 fail_acc = tuple(zip(*[ms([site_mean(r) for r in by_fail[f]]) for f in fail]))
-guard = {on: ms([site_mean(r) for r in runs("guardrails") if r["config"]["screen_updates"] == on])[0]
+mixed = [r for r in runs("guardrails") if r["config"].get("corrupt_kind", "mixed") == "mixed"]
+guard = {on: ms([site_mean(r) for r in mixed if r["config"]["screen_updates"] == on])[0]
          for on in (True, False)}
 alone = defaultdict(list)
 for r in runs("isolated"):

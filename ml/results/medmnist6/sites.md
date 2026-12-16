@@ -1,4 +1,4 @@
-| site | alone | federated, 0% failures | federated, 30% failures |
+| site | alone | federated (DiLoCo H=50), 0% failures | federated (DiLoCo H=50), 30% failures |
 | --- | --- | --- | --- |
 | abdominal-ct | 0.891 | 0.836 | 0.583 |
 | blood-cells | 0.884 | 0.851 | 0.564 |

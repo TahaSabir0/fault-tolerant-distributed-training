@@ -129,14 +129,17 @@ With no stragglers a run takes 140 s. Waiting keeps accuracy exactly where it wa
 
 ### Guardrails
 
-DiLoCo, H=50, 5% of updates corrupted.
+DiLoCo, H=50, 5% of updates corrupted. In the mixed runs, half the corrupted updates carry a NaN and half are scaled 1,000×. The scaled-only runs leave out the NaN, so they test the norm screen and the rollback on their own.
 
-| Screening and rollback | Mean site accuracy | Corrupt updates rejected |
-| --- | --- | ---: |
-| On | 0.734 ± 0.015 | all 49 (13, 20, 16 per seed) |
-| Off | 0.162 ± 0.000 | none |
+| Corruption | Screening | Rollback | Mean site accuracy | Corrupt updates rejected | Rollbacks (per seed) |
+| --- | --- | --- | --- | ---: | --- |
+| Mixed | On | On | 0.734 ± 0.015 | all 49 (13, 20, 16 per seed) | 0, 0, 0 |
+| Mixed | Off | Off | 0.162 ± 0.000 | none | 0, 0, 0 |
+| Scaled only | On | On | 0.738 ± 0.013 | all 49 | 0, 0, 0 |
+| Scaled only | Off | On | 0.688 ± 0.044 | none | 11, 17, 13 |
+| Scaled only | Off | Off | 0.216 ± 0.040 | none | 0, 0, 0 |
 
-This is the starkest result in the project. With screening off, all three seeds collapse and never recover, in round 2, 3 or 5: the first round a corrupted update reaches the merge. A single NaN spreads to every weight through the average, and a 1,000× update throws the weights so far that training cannot come back. With screening on, every corrupted update was caught and accuracy matched the clean run (73.4% vs 73.2%).
+This is the starkest result in the project. In the mixed runs without defenses, all three seeds collapse in round 2, 3 or 5, the first round a corrupted update reaches the merge, and never recover. A single NaN spreads to every weight through the average, so the model predicts one class everywhere; that is why the three seeds score exactly the same 16.2%. Because that case is close to trivial, I reran with scaled updates only. Without defenses, the weights blow up and accuracy falls to chance (21.6%). The loss-spike rollback alone brings most of it back (68.8%), but only after the damage: 11–17 rollbacks per run, each throwing away a round of training, with a wide spread across seeds. Screening rejects every corrupted update before it is merged and matches the clean run (73.8% vs. 73.2%).
 
 ### Alone vs. together
 
@@ -211,7 +214,7 @@ The systems result is that DiLoCo makes rare syncing work, within a limit set by
 
 Losing sites costs more here than it would with interchangeable workers, because a missing site is a missing modality. Weighting by the updates that actually arrived keeps every merge a fair average of the sites present, but the shared layers still move toward those sites. The cost is gradual, about 5 points per 10% failure rate, which still supports the policy in `node-failure-policy.md`: drop the slice and keep going.
 
-Bad data is the opposite. One corrupted update destroyed the model in every seed. The screening class is about 40 lines of code on the coordinator and it caught all 49 corrupted updates. I think it is the most useful piece of the ML side.
+Bad data is the opposite. One corrupted update destroyed the model in every seed. The screening class is about 40 lines of code on the coordinator and it caught every corrupted update in both experiments. The rollback is a useful second line, but on its own it recovers only after a round has been lost. I think it is the most useful piece of the ML side.
 
 The most important result is the one I did not expect: no site did better by training with the others. Six modalities with no shared labels compete for one small network, and specializing wins. That is a reason to be careful with the assumption that more collaborators always help, especially in medical imaging, where hospitals often differ in scanner, modality and task.
 

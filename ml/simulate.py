@@ -57,6 +57,7 @@ class SimConfig:
     slow_rate: float = 0.0
     slowdown: float = 4.0
     corrupt_rate: float = 0.0
+    corrupt_kind: str = "mixed"      # "mixed" (alternate NaN and x1000), "nan", or "scale"
     coordinator_crashes: list = field(default_factory=list)
     slow_policy: str = "skip"        # "skip" or "wait"
     deadline_factor: float = 1.5     # skip: round deadline = deadline_factor * normal round time
@@ -184,7 +185,8 @@ def run(cfg, train_set, test_set, log=print):
             inner_states[w] = result.optimizer_state
             delta = pseudo_gradient(coord.global_state, result.state)
             if state == "corrupt":
-                delta = corrupt(delta, "nan" if (r + w) % 2 else "scale")
+                kind = cfg.corrupt_kind if cfg.corrupt_kind != "mixed" else ("nan" if (r + w) % 2 else "scale")
+                delta = corrupt(delta, kind)
             updates.append((w, delta))
             weights[w] = result.num_samples
             losses.append(result.mean_loss)

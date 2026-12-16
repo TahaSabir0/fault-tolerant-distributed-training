@@ -3,7 +3,7 @@
     python sweep.py sync         # how rarely can workers sync? H = 1..500, FedAvg vs DiLoCo
     python sweep.py failures     # accuracy vs worker failure rate
     python sweep.py stragglers   # wait for slow workers vs skip them
-    python sweep.py guardrails   # corrupt updates with screening/rollback on vs off
+    python sweep.py guardrails   # corrupt updates with screening/rollback on vs off; scaled-only variants
     python sweep.py isolated     # medmnist6 only: each hospital trains alone on its own modality
     python sweep.py all
 
@@ -44,6 +44,10 @@ def grid(name):
         for on in [True, False]:
             yield f"guard_{'on' if on else 'off'}", {"local_steps": 50, "corrupt_rate": 0.05,
                                                      "screen_updates": on, "rollback": on}
+        # Scaled updates only (no NaN), so the norm screen and the rollback are each tested on their own.
+        for label, screen, rollback in [("off", False, False), ("rollback", False, True), ("on", True, True)]:
+            yield f"guard_scale_{label}", {"local_steps": 50, "corrupt_rate": 0.05, "corrupt_kind": "scale",
+                                           "screen_updates": screen, "rollback": rollback}
     else:
         raise SystemExit(f"unknown grid {name!r}")
 
