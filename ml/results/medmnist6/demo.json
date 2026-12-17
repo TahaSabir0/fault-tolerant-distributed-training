@@ -29,7 +29,7 @@
   "comm_time": 1.0,
   "eval_every": 1,
   "eval_limit": 2000,
-  "checkpoint_path": "/private/tmp/claude-501/s/298245302059/scratchpad/demo_ckpt.pt",
+  "checkpoint_path": "demo_ckpt.pt",
   "device": "auto"
  },
  "rounds": 10,

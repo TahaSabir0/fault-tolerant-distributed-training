@@ -6,7 +6,7 @@ I built everything that decides what gets trained and how the pieces are combine
 
 ## 1. The problem from the ML point of view
 
-The coordinator hands out a numbered model version. Each worker downloads it, trains on its own data for a while, and sends back how far its weights moved. The coordinator merges those updates into the next version. The distributed systems question is what happens when a worker dies, stalls, or sends garbage. The ML question is what that does to the model, how often the workers need to talk at all, and whether working together is worth it in the first place.
+The coordinator hands out a numbered model version. Each worker downloads it, trains on its own data for a while, and sends back how far its weights moved. The coordinator merges those updates into the next version. The distributed systems question is what happens when a worker dies, stalls, or sends a corrupted update. The ML question is what that does to the model, how often the workers need to talk at all, and whether working together is worth it in the first place.
 
 Here each worker is a hospital that holds one medical imaging modality and never shares an image. Our workers are laptops and small cloud VMs talking to the coordinator over HTTPS, so syncing costs real time. Fewer syncs would make every failure cheaper, as long as accuracy holds up.
 
@@ -216,7 +216,7 @@ Losing sites costs more here than it would with interchangeable workers, because
 
 Bad data is the opposite. One corrupted update destroyed the model in every seed. The screening class is about 40 lines of code on the coordinator and it caught every corrupted update in both experiments. The rollback is a useful second line, but on its own it recovers only after a round has been lost. I think it is the most useful piece of the ML side.
 
-The most important result is the one I did not expect: no site did better by training with the others. Six modalities with no shared labels compete for one small network, and specializing wins. That is a reason to be careful with the assumption that more collaborators always help, especially in medical imaging, where hospitals often differ in scanner, modality and task.
+The most informative result is the alone-versus-together comparison. No site gained from training with the others, and syncing after every step did not close the gap, so the cost comes from six modalities with disjoint labels competing for one small shared network, not from communication. The cost also varies by site: blood cells and chest X-ray lose nothing, while retinal OCT loses about 10 points. This is a measured reason to question the assumption that more collaborators always help in medical imaging, where hospitals often differ in scanner, modality and task. It also points to the fix I would test next, per-site adapters on a shared trunk.
 
 There are limits to all of this.
 
